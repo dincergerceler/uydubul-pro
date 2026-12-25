@@ -5,6 +5,8 @@ import 'models/satellite.dart';
 import 'screens/ar_sky_finder_screen.dart';
 import 'screens/channel_search_screen.dart';
 import 'screens/compass_lnb_screen.dart';
+import 'screens/installer_tools_screen.dart';
+import 'screens/jobs_ledger_screen.dart';
 import 'services/frequency_sync_service.dart';
 
 void main() {
@@ -42,7 +44,6 @@ class MainHomeShell extends StatefulWidget {
 class _MainHomeShellState extends State<MainHomeShell> {
   int _tabIndex = 0;
 
-  // Varsayılan konum: İstanbul (GPS izin verilirse otomatik güncellenir)
   double _userLat = 41.0082;
   double _userLon = 28.9784;
   String _locationLabel = 'İstanbul (Hazır Konum)';
@@ -88,9 +89,7 @@ class _MainHomeShellState extends State<MainHomeShell> {
           _locationLabel = 'GPS Konumun';
         });
       }
-    } catch (_) {
-      // Masaüstü veya GPS kapalıysa varsayılan şehir konumuyla devam eder
-    }
+    } catch (_) {}
   }
 
   void _onSelectCity(CityPreset city) {
@@ -124,6 +123,10 @@ class _MainHomeShellState extends State<MainHomeShell> {
         channels: _channels,
         onRefresh: _loadChannels,
       ),
+      InstallerToolsScreen(
+        selectedSatellite: _selectedSatellite,
+      ),
+      const JobsLedgerScreen(),
     ];
 
     return Scaffold(
@@ -140,17 +143,27 @@ class _MainHomeShellState extends State<MainHomeShell> {
           NavigationDestination(
             icon: Icon(Icons.camera_outlined),
             selectedIcon: Icon(Icons.camera, color: Colors.cyanAccent),
-            label: 'AR Gökyüzü',
+            label: 'AR',
           ),
           NavigationDestination(
             icon: Icon(Icons.explore_outlined),
             selectedIcon: Icon(Icons.explore, color: Colors.cyanAccent),
-            label: 'Pusula & LNB',
+            label: 'Pusula',
           ),
           NavigationDestination(
             icon: Icon(Icons.tv_outlined),
             selectedIcon: Icon(Icons.tv, color: Colors.cyanAccent),
-            label: 'Frekans Ara',
+            label: 'Frekans',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.handyman_outlined),
+            selectedIcon: Icon(Icons.handyman, color: Colors.cyanAccent),
+            label: 'Araçlar',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.book_outlined),
+            selectedIcon: Icon(Icons.book, color: Colors.cyanAccent),
+            label: 'Defter',
           ),
         ],
       ),

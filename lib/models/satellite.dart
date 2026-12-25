@@ -64,6 +64,20 @@ class ChannelFrequency {
         'FEC: $fec ($modulation)';
   }
 
+  Map<String, dynamic> toJson() => {
+        'satelliteId': satelliteId,
+        'satelliteName': satelliteName,
+        'channelName': channelName,
+        'frequencyMhz': frequencyMhz,
+        'polarization': polarization,
+        'symbolRate': symbolRate,
+        'fec': fec,
+        'modulation': modulation,
+        'quality': quality,
+        'isFreeToAir': isFreeToAir,
+        'category': category,
+      };
+
   factory ChannelFrequency.fromJson(Map<String, dynamic> json) {
     return ChannelFrequency(
       satelliteId: json['satelliteId'] as String? ?? 'turksat_42e',
