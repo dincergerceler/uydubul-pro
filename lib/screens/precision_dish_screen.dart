@@ -179,7 +179,7 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
     SatfinderAudioService.instance.playProximityTone(
       errorDeg: err,
       lockThresholdDeg: lockThreshold,
-      maxRangeDeg: 10.0,
+      maxRangeDeg: 25.0,
     );
   }
 
@@ -242,6 +242,9 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
                   onPressed: () {
                     setState(() => _beepEnabled = !_beepEnabled);
                     appSettings.setBeepEnabled(_beepEnabled);
+                    if (_beepEnabled) {
+                      SatfinderAudioService.instance.playLockConfirmed();
+                    }
                   },
                 ),
               IconButton(

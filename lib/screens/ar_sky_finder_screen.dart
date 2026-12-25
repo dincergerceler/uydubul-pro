@@ -247,20 +247,20 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
 
     if (_satfinderBeepEnabled && _targetAngles.isVisible) {
       if (_dishAlignMode) {
-        // Çanak Ayar Modunda eğim + yön birleşik gerçek Satfinder sesi!
+        // Çanak Ayar Modunda eğim + yön birleşik gerçek Satfinder sesi (45°'den itibaren duyulur!)
         final targetDishFace = (_targetAngles.elevationDeg - _dishOffsetDeg).clamp(0.0, 85.0);
         final dishTiltErr = (targetDishFace - _liveDishPitchDeg).abs();
-        final combinedErr = math.min(totalErr, dishTiltErr * 2.2);
+        final combinedErr = math.min(totalErr, dishTiltErr * 2.0);
         SatfinderAudioService.instance.playProximityTone(
           errorDeg: combinedErr,
           lockThresholdDeg: 1.5,
-          maxRangeDeg: 22.0,
+          maxRangeDeg: 45.0,
         );
       } else {
         SatfinderAudioService.instance.playProximityTone(
           errorDeg: totalErr,
           lockThresholdDeg: 3.5,
-          maxRangeDeg: 30.0,
+          maxRangeDeg: 40.0,
         );
       }
     }
@@ -450,7 +450,13 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                           ),
                           tooltip: 'Satfinder Bip/Titreşim',
                           icon: Icon(_satfinderBeepEnabled ? Icons.volume_up : Icons.volume_off, color: Colors.white, size: 20),
-                          onPressed: () => setState(() => _satfinderBeepEnabled = !_satfinderBeepEnabled),
+                          onPressed: () {
+                            setState(() => _satfinderBeepEnabled = !_satfinderBeepEnabled);
+                            appSettings.setBeepEnabled(_satfinderBeepEnabled);
+                            if (_satfinderBeepEnabled) {
+                              SatfinderAudioService.instance.playLockConfirmed();
+                            }
+                          },
                         ),
                         const SizedBox(width: 4),
                         IconButton.filled(

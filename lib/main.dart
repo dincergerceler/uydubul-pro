@@ -10,10 +10,12 @@ import 'screens/precision_dish_screen.dart';
 import 'screens/splash_intro_screen.dart';
 import 'services/app_settings.dart';
 import 'services/frequency_sync_service.dart';
+import 'services/satfinder_audio_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await appSettings.load();
+  SatfinderAudioService.instance.init();
   runApp(const UyduBulProApp());
 }
 
