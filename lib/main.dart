@@ -63,8 +63,8 @@ class _MainHomeShellState extends State<MainHomeShell> {
     _tryFetchGpsLocation();
   }
 
-  Future<void> _loadChannels() async {
-    final loaded = await FrequencySyncService.loadChannels();
+  Future<void> _loadChannels({bool forceRemote = false}) async {
+    final loaded = await FrequencySyncService.loadChannels(forceRemote: forceRemote);
     if (mounted) {
       setState(() => _channels = loaded);
     }
@@ -126,7 +126,7 @@ class _MainHomeShellState extends State<MainHomeShell> {
       ),
       ChannelSearchScreen(
         channels: _channels,
-        onRefresh: _loadChannels,
+        onRefresh: () => _loadChannels(forceRemote: true),
       ),
       InstallerToolsScreen(
         selectedSatellite: _selectedSatellite,

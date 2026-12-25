@@ -2,12 +2,13 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../data/channel_database.dart';
 import '../models/satellite.dart';
 
-/// Genişletilmiş Kanal & Frekans Arama Ekranı:
-/// - 60+ hazır Türksat/Hotbird/Astra/Eutelsat/Azerspace kanalı
-/// - Favori Kanallar (★)
-/// - Usta için "+ Yeni Frekans / Kanal Ekle" (telefonda kalıcı saklanır)
+/// 8.800+ Kanallı, Logolu, 33 Uydulu Global Frekans Arama Ekranı:
+/// - "tv8" yazıldığında Türksat, Hotbird (İtalya), Hellas Sat, Thor (İsveç) dahil TÜM uydulardaki
+///   eşleşen kanalları logoları, uydusu ve frekansıyla anında listeler!
+/// - Favori Kanallar (★) ve "+ Kanal Ekle" (kalıcı yerel kayıt) destekli.
 class ChannelSearchScreen extends StatefulWidget {
   const ChannelSearchScreen({
     super.key,
@@ -31,6 +32,7 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
   String _selectedSatId = 'all';
   bool _onlyFreeToAir = false;
   bool _onlyFavorites = false;
+  bool _isRefreshing = false;
 
   Set<String> _favorites = {};
   List<ChannelFrequency> _customChannels = [];
@@ -62,12 +64,12 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
     } catch (_) {}
   }
 
-  Future<void> _toggleFavorite(String channelName) async {
+  Future<void> _toggleFavorite(String favKey) async {
     setState(() {
-      if (_favorites.contains(channelName)) {
-        _favorites.remove(channelName);
+      if (_favorites.contains(favKey)) {
+        _favorites.remove(favKey);
       } else {
-        _favorites.add(channelName);
+        _favorites.add(favKey);
       }
     });
     try {
@@ -91,20 +93,31 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
     super.dispose();
   }
 
+  static String _compact(String s) => s.toLowerCase().replaceAll(RegExp(r'[\s\-\.,_]+'), '');
+
   List<ChannelFrequency> get _allChannels => [..._customChannels, ...widget.channels];
 
   List<ChannelFrequency> get _filteredChannels {
     final q = _query.trim().toLowerCase();
+    final qCompact = _compact(q);
+
+    // Kullanıcı arama yaparken tüm uydularda arasın (özel bir uydu seçmediyse)
     return _allChannels.where((c) {
       if (_selectedSatId != 'all' && c.satelliteId != _selectedSatId) return false;
       if (_onlyFreeToAir && !c.isFreeToAir) return false;
-      if (_onlyFavorites && !_favorites.contains(c.channelName)) return false;
+      final favId = '${c.satelliteId}|${c.channelName}';
+      if (_onlyFavorites && !_favorites.contains(favId) && !_favorites.contains(c.channelName)) {
+        return false;
+      }
       if (q.isEmpty) return true;
-      return c.channelName.toLowerCase().contains(q) ||
-          c.frequencyMhz.toString().contains(q) ||
-          c.category.toLowerCase().contains(q) ||
-          c.satelliteName.toLowerCase().contains(q) ||
-          c.quality.toLowerCase().contains(q);
+
+      if (c.channelName.toLowerCase().contains(q)) return true;
+      if (qCompact.isNotEmpty && _compact(c.channelName).contains(qCompact)) return true;
+      if (c.frequencyMhz.toString().contains(q)) return true;
+      if (c.satelliteName.toLowerCase().contains(q)) return true;
+      if (c.category.toLowerCase().contains(q)) return true;
+      if (c.quality.toLowerCase() == q) return true;
+      return false;
     }).toList();
   }
 
@@ -112,7 +125,7 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
     Clipboard.setData(ClipboardData(text: ch.toShareText()));
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('${ch.channelName} frekansı kopyalandı!'),
+        content: Text('${ch.channelName} (${ch.satelliteName}) frekansı kopyalandı!'),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 2),
       ),
@@ -145,13 +158,9 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
                   value: satId,
                   dropdownColor: const Color(0xFF1E293B),
                   decoration: const InputDecoration(labelText: 'Uydu'),
-                  items: const [
-                    DropdownMenuItem(value: 'turksat_42e', child: Text('Türksat 42°E')),
-                    DropdownMenuItem(value: 'hotbird_13e', child: Text('Hotbird 13°E')),
-                    DropdownMenuItem(value: 'eutelsat_7e', child: Text('Eutelsat 7°E')),
-                    DropdownMenuItem(value: 'astra_19e', child: Text('Astra 19.2°E')),
-                    DropdownMenuItem(value: 'azerspace_46e', child: Text('Azerspace 46°E')),
-                  ],
+                  items: ChannelDatabase.satellites
+                      .map((s) => DropdownMenuItem(value: s.id, child: Text(s.shortName)))
+                      .toList(),
                   onChanged: (v) => setDialogState(() => satId = v ?? 'turksat_42e'),
                 ),
                 const SizedBox(height: 8),
@@ -195,17 +204,14 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
                 final sr = int.tryParse(srCtrl.text.trim()) ?? 30000;
                 if (name.isEmpty || freq <= 0) return;
 
-                final satNames = {
-                  'turksat_42e': 'Türksat 42°E',
-                  'hotbird_13e': 'Hotbird 13°E',
-                  'eutelsat_7e': 'Eutelsat 7°E',
-                  'astra_19e': 'Astra 19.2°E',
-                  'azerspace_46e': 'Azerspace 46°E',
-                };
+                final sat = ChannelDatabase.satellites.firstWhere(
+                  (s) => s.id == satId,
+                  orElse: () => ChannelDatabase.satellites.first,
+                );
 
                 _saveCustomChannel(ChannelFrequency(
-                  satelliteId: satId,
-                  satelliteName: satNames[satId] ?? 'Türksat 42°E',
+                  satelliteId: sat.id,
+                  satelliteName: sat.shortName,
                   channelName: name,
                   frequencyMhz: freq,
                   polarization: pol,
@@ -237,9 +243,26 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
         title: Text('Frekans Ara (${results.length})'),
         actions: [
           IconButton(
-            tooltip: 'Frekansları Güncelle',
-            icon: const Icon(Icons.sync, color: Colors.cyanAccent),
-            onPressed: widget.onRefresh,
+            tooltip: 'İnternetten Güncel Kanalları Çek',
+            icon: _isRefreshing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.cyanAccent),
+                  )
+                : const Icon(Icons.sync, color: Colors.cyanAccent),
+            onPressed: _isRefreshing
+                ? null
+                : () async {
+                    setState(() => _isRefreshing = true);
+                    await widget.onRefresh();
+                    if (mounted) {
+                      setState(() => _isRefreshing = false);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Kanal listesi güncel (${widget.channels.length} kanal)!')),
+                      );
+                    }
+                  },
           ),
         ],
       ),
@@ -253,13 +276,15 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
       ),
       body: Column(
         children: [
+          // Arama Kutusu
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
             child: TextField(
               controller: _searchCtrl,
               onChanged: (val) => setState(() => _query = val),
               decoration: InputDecoration(
-                hintText: 'Kanal adı veya frekans (TRT, ATV, 11794, Spor)...',
+                hintText: 'Tüm uydularda kanal ara (ör: TV8, TRT, BBC, 11794)...',
+                hintStyle: const TextStyle(fontSize: 13, color: Colors.white38),
                 prefixIcon: const Icon(Icons.search, color: Colors.cyanAccent),
                 suffixIcon: _query.isNotEmpty
                     ? IconButton(
@@ -270,6 +295,7 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
                         },
                       )
                     : null,
+                isDense: true,
                 filled: true,
                 fillColor: const Color(0xFF131C31),
                 border: OutlineInputBorder(
@@ -279,29 +305,49 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
               ),
             ),
           ),
-          SizedBox(
-            height: 44,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
+
+          // Tüm 33 Uydu Seçici + Favoriler + Şifresiz Filtresi
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            child: Row(
               children: [
-                FilterChip(
-                  avatar: Icon(Icons.star, size: 16, color: _onlyFavorites ? Colors.amber : Colors.white54),
-                  label: const Text('Favoriler'),
-                  selected: _onlyFavorites,
-                  selectedColor: Colors.amber.shade900,
-                  onSelected: (v) => setState(() => _onlyFavorites = v),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF131C31),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.white12),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _selectedSatId,
+                        dropdownColor: const Color(0xFF0F172A),
+                        isExpanded: true,
+                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                        items: [
+                          const DropdownMenuItem(value: 'all', child: Text('🌍 Tüm Uydular (Tümü)')),
+                          ...ChannelDatabase.satellites.map(
+                            (s) => DropdownMenuItem(value: s.id, child: Text('🛰️ ${s.shortName}')),
+                          ),
+                        ],
+                        onChanged: (v) => setState(() => _selectedSatId = v ?? 'all'),
+                      ),
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 6),
-                _satChip('all', 'Tümü'),
-                _satChip('turksat_42e', 'Türksat 42°E'),
-                _satChip('hotbird_13e', 'Hotbird 13°E'),
-                _satChip('eutelsat_7e', 'Eutelsat 7°E'),
-                _satChip('astra_19e', 'Astra 19.2°E'),
-                _satChip('azerspace_46e', 'Azerspace 46°E'),
+                FilterChip(
+                  visualDensity: VisualDensity.compact,
+                  label: const Icon(Icons.star, size: 17),
+                  selected: _onlyFavorites,
+                  selectedColor: Colors.amber.shade800,
+                  onSelected: (v) => setState(() => _onlyFavorites = v),
+                ),
                 const SizedBox(width: 4),
                 FilterChip(
-                  label: const Text('Şifresiz (FTA)'),
+                  visualDensity: VisualDensity.compact,
+                  label: const Text('FTA', style: TextStyle(fontSize: 11.5)),
                   selected: _onlyFreeToAir,
                   selectedColor: Colors.green.shade700,
                   onSelected: (v) => setState(() => _onlyFreeToAir = v),
@@ -309,67 +355,101 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
               ],
             ),
           ),
+
+          // Kanal Sonuç Listesi (Logolu)
           Expanded(
             child: results.isEmpty
                 ? const Center(
                     child: Text('Aradığın kriterde kanal bulunamadı.', style: TextStyle(color: Colors.white54)),
                   )
                 : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 84),
+                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 84),
                     itemCount: results.length,
                     itemBuilder: (context, index) {
                       final ch = results[index];
-                      final isFav = _favorites.contains(ch.channelName);
+                      final favKey = '${ch.satelliteId}|${ch.channelName}';
+                      final isFav = _favorites.contains(favKey) || _favorites.contains(ch.channelName);
+
                       return Card(
                         color: const Color(0xFF131C31),
-                        margin: const EdgeInsets.only(bottom: 10),
+                        margin: const EdgeInsets.only(bottom: 9),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
                           side: BorderSide(color: Colors.white.withOpacity(0.08)),
                         ),
                         child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                          padding: const EdgeInsets.all(11),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
-                              Row(
+                              // Gerçek Kanal Logosu (çevrimdışıyken veya logo yoksa şık baş harf kutusu)
+                              _ChannelLogoBox(name: ch.channelName, logoUrl: ch.logoUrl),
+                              const SizedBox(width: 11),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            ch.channelName,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 15,
+                                            ),
+                                          ),
+                                        ),
+                                        _Badge(ch.quality, ch.quality == '4K' ? Colors.purple : Colors.blue.shade700),
+                                        const SizedBox(width: 4),
+                                        _Badge(
+                                          ch.isFreeToAir ? 'FTA' : 'Şifreli',
+                                          ch.isFreeToAir ? Colors.green.shade700 : Colors.orange.shade800,
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '🛰️ ${ch.satelliteName}  •  ${ch.frequencyMhz} MHz ${ch.polarization}  •  SR ${ch.symbolRate}',
+                                      style: const TextStyle(
+                                        color: Colors.cyanAccent,
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 12.2,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'FEC ${ch.fec} (${ch.modulation})  •  ${ch.category}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(color: Colors.white54, fontSize: 11.2),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Column(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
                                   IconButton(
                                     padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
                                     icon: Icon(
                                       isFav ? Icons.star : Icons.star_border,
                                       color: isFav ? Colors.amberAccent : Colors.white38,
-                                      size: 21,
+                                      size: 20,
                                     ),
-                                    onPressed: () => _toggleFavorite(ch.channelName),
+                                    onPressed: () => _toggleFavorite(favKey),
                                   ),
-                                  Expanded(
-                                    child: Text(
-                                      ch.channelName,
-                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15.5),
-                                    ),
-                                  ),
-                                  _Badge(ch.quality, ch.quality == '4K' ? Colors.purple : Colors.blue.shade700),
-                                  const SizedBox(width: 5),
-                                  _Badge(ch.isFreeToAir ? 'Şifresiz' : 'Şifreli', ch.isFreeToAir ? Colors.green.shade700 : Colors.orange.shade800),
                                   IconButton(
-                                    tooltip: 'Kopyala',
-                                    icon: const Icon(Icons.copy, size: 18, color: Colors.cyanAccent),
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                                    tooltip: 'Frekansı Kopyala',
+                                    icon: const Icon(Icons.copy, size: 17, color: Colors.cyanAccent),
                                     onPressed: () => _copyFrequency(ch),
                                   ),
-                                ],
-                              ),
-                              const SizedBox(height: 5),
-                              Wrap(
-                                spacing: 12,
-                                runSpacing: 5,
-                                children: [
-                                  _InfoPair('Uydu', ch.satelliteName),
-                                  _InfoPair('Frekans', '${ch.frequencyMhz} MHz'),
-                                  _InfoPair('Pol', ch.polarizationLabel),
-                                  _InfoPair('SR', '${ch.symbolRate}'),
-                                  _InfoPair('FEC', '${ch.fec} (${ch.modulation})'),
                                 ],
                               ),
                             ],
@@ -383,16 +463,53 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
       ),
     );
   }
+}
 
-  Widget _satChip(String id, String label) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: ChoiceChip(
-        label: Text(label),
-        selected: _selectedSatId == id,
-        selectedColor: const Color(0xFF0284C7),
-        onSelected: (_) => setState(() => _selectedSatId = id),
+class _ChannelLogoBox extends StatelessWidget {
+  const _ChannelLogoBox({required this.name, required this.logoUrl});
+  final String name;
+  final String logoUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final initials = name.trim().isNotEmpty
+        ? name.trim().substring(0, name.trim().length >= 2 ? 2 : 1).toUpperCase()
+        : 'TV';
+
+    return Container(
+      width: 50,
+      height: 50,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: logoUrl.isNotEmpty ? Colors.white.withOpacity(0.94) : const Color(0xFF1E293B),
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: Colors.white12),
       ),
+      child: logoUrl.isNotEmpty
+          ? Image.network(
+              logoUrl,
+              fit: BoxFit.contain,
+              errorBuilder: (_, __, ___) => Center(
+                child: Text(
+                  initials,
+                  style: const TextStyle(
+                    color: Color(0xFF0F172A),
+                    fontWeight: FontWeight.w900,
+                    fontSize: 15,
+                  ),
+                ),
+              ),
+            )
+          : Center(
+              child: Text(
+                initials,
+                style: const TextStyle(
+                  color: Colors.cyanAccent,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 15,
+                ),
+              ),
+            ),
     );
   }
 }
@@ -405,28 +522,9 @@ class _Badge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(6)),
-      child: Text(text, style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.bold)),
-    );
-  }
-}
-
-class _InfoPair extends StatelessWidget {
-  const _InfoPair(this.label, this.value);
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return RichText(
-      text: TextSpan(
-        style: const TextStyle(fontSize: 12.2),
-        children: [
-          TextSpan(text: '$label: ', style: const TextStyle(color: Colors.white54)),
-          TextSpan(text: value, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-        ],
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(5)),
+      child: Text(text, style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
     );
   }
 }

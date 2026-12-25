@@ -38,6 +38,7 @@ class ChannelFrequency {
     required this.quality,
     required this.isFreeToAir,
     required this.category,
+    this.logoUrl = '',
   });
 
   final String satelliteId;
@@ -51,6 +52,7 @@ class ChannelFrequency {
   final String quality; // '4K', 'HD', 'SD'
   final bool isFreeToAir;
   final String category;
+  final String logoUrl;
 
   String get polarizationLabel => polarization == 'H' ? 'Yatay (H)' : 'Dikey (V)';
 
@@ -76,21 +78,24 @@ class ChannelFrequency {
         'quality': quality,
         'isFreeToAir': isFreeToAir,
         'category': category,
+        'logoUrl': logoUrl,
       };
 
   factory ChannelFrequency.fromJson(Map<String, dynamic> json) {
+    // Hem kompakt (channels_all.json) hem uzun anahtarları destekler
     return ChannelFrequency(
-      satelliteId: json['satelliteId'] as String? ?? 'turksat_42e',
-      satelliteName: json['satelliteName'] as String? ?? 'Türksat 42°E',
-      channelName: json['channelName'] as String? ?? '',
-      frequencyMhz: (json['frequencyMhz'] as num?)?.toInt() ?? 0,
-      polarization: json['polarization'] as String? ?? 'V',
-      symbolRate: (json['symbolRate'] as num?)?.toInt() ?? 30000,
-      fec: json['fec'] as String? ?? '3/4',
-      modulation: json['modulation'] as String? ?? 'DVB-S2',
-      quality: json['quality'] as String? ?? 'HD',
-      isFreeToAir: json['isFreeToAir'] as bool? ?? true,
-      category: json['category'] as String? ?? 'Ulusal',
+      satelliteId: (json['s'] ?? json['satelliteId'] ?? 'turksat_42e') as String,
+      satelliteName: (json['sn'] ?? json['satelliteName'] ?? 'Türksat 42°E') as String,
+      channelName: (json['n'] ?? json['channelName'] ?? '') as String,
+      frequencyMhz: ((json['f'] ?? json['frequencyMhz'] ?? 0) as num).toInt(),
+      polarization: (json['p'] ?? json['polarization'] ?? 'V') as String,
+      symbolRate: ((json['sr'] ?? json['symbolRate'] ?? 30000) as num).toInt(),
+      fec: (json['fec'] ?? '3/4') as String,
+      modulation: (json['m'] ?? json['modulation'] ?? 'DVB-S2') as String,
+      quality: (json['q'] ?? json['quality'] ?? 'HD') as String,
+      isFreeToAir: (json['fta'] ?? json['isFreeToAir'] ?? true) as bool,
+      category: (json['c'] ?? json['category'] ?? 'Genel') as String,
+      logoUrl: (json['l'] ?? json['logoUrl'] ?? '') as String,
     );
   }
 }
