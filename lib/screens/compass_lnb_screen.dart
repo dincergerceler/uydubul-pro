@@ -13,11 +13,10 @@ import '../services/satellite_math.dart';
 import '../widgets/visual_guide_sheet.dart';
 import 'settings_screen.dart';
 
-/// Modern, App-Store Seviyesinde Pusula + Uydu Haritası + LNB Ayar Ekranı:
-/// - Üstte şık [ Pusula | Harita ] geçişi
-/// - Pusula modunda dev parlak derece ekranı + hizalanınca yeşil neon halka + sesli/titreşimli kilit
-/// - Harita modunda kendi çatınız üzerinde canlı uydu görüntüsü + hedef uyduya giden turuncu ışın çizgisi
-/// - Alt kısımda 3 şık metrik kartı (Azimut, Yükseklik, LNB Açısı) + Saat Kadranlı LNB rehberi
+/// SatAlign Pro (DARG Studio) Özgün Havacılık/Radar HUD Pusula + Canlı Dönen Uydu Haritası:
+/// - Şehir menüsünün en üstünde "📍 Mevcut Konum (GPS)" seçeneği
+/// - Harita telefonun baktığı yöne göre canlı olarak döner (Heading-Up); üstteki sabit nişan oku ile uydu ışını üst üste gelince YEŞİL kilitlenir!
+/// - Özgün DARG Studio Radar Pusula kadranı (iç içe radar halkaları, hedef ışın demeti, kilit yayı ve HUD telemetri şeridi)
 class CompassLnbScreen extends StatefulWidget {
   const CompassLnbScreen({
     super.key,
@@ -49,10 +48,12 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
   final MapController _mapController = MapController();
   StreamSubscription<CompassEvent>? _compassSub;
 
-  bool _showMap = false; // false = Pusula, true = Uydu Haritası
-  bool _satelliteTiles = true; // true = Uydu görüntüsü, false = Standart sokak haritası
+  bool _showMap = false;
+  bool _satelliteTiles = true;
+  bool _rotateMapWithCompass = true; // Harita mevcut yöne göre canlı dönsün!
   double _mapZoom = 17.5;
   bool _wasDirectionLocked = false;
+  bool _mapReady = false;
 
   @override
   void initState() {
@@ -67,6 +68,13 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
         if (delta.abs() < 0.4) return;
         final nextHeading = (_headingNotifier.value + delta * 0.25 + 360) % 360;
         _headingNotifier.value = nextHeading;
+
+        // Canlı Harita telefonun baktığı yöne göre akıcı dönsün!
+        if (_showMap && _rotateMapWithCompass && _mapReady) {
+          try {
+            _mapController.rotate(-nextHeading);
+          } catch (_) {}
+        }
 
         final targetAz = SatelliteMath.calculateLookAngles(
           userLatDeg: widget.userLat,
@@ -97,7 +105,7 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
   @override
   void didUpdateWidget(covariant CompassLnbScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_showMap && (oldWidget.userLat != widget.userLat || oldWidget.userLon != widget.userLon)) {
+    if (_showMap && _mapReady && (oldWidget.userLat != widget.userLat || oldWidget.userLon != widget.userLon)) {
       try {
         _mapController.move(LatLng(widget.userLat, widget.userLon), _mapZoom);
       } catch (_) {}
@@ -112,7 +120,6 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
     super.dispose();
   }
 
-  /// Verilen GPS noktasından belirli bir azimut açısında distanceMeters metre ilerideki hedef noktayı hesaplar.
   LatLng _destinationPoint(double latDeg, double lonDeg, double bearingDeg, double distanceMeters) {
     const earthR = 6371000.0;
     final lat1 = latDeg * math.pi / 180.0;
@@ -198,40 +205,53 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
         final theme = Theme.of(context);
         final accent = theme.colorScheme.primary;
         final isDark = theme.brightness == Brightness.dark;
-        final cardBg = isDark ? const Color(0xFF131B2E) : Colors.white;
-        final panelBg = isDark ? const Color(0xFF0C1430) : const Color(0xFFEEF4FB);
+        final surfaceBg = isDark ? const Color(0xFF0E172A) : Colors.white;
+        final radarBg = isDark ? const Color(0xFF070F1F) : const Color(0xFFF0F6FC);
 
         return Scaffold(
           appBar: AppBar(
             title: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(appSettings.t('compass_title'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-                Row(
-                  children: [
-                    Icon(Icons.near_me, size: 12, color: accent),
-                    const SizedBox(width: 4),
-                    Text(
-                      widget.locationLabel,
-                      style: TextStyle(fontSize: 11.5, color: theme.colorScheme.onSurface.withOpacity(0.65)),
-                    ),
-                  ],
+                Text(appSettings.t('compass_title'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17.5)),
+                Text(
+                  widget.locationLabel,
+                  style: TextStyle(fontSize: 11, color: accent),
                 ),
               ],
             ),
             actions: [
-              PopupMenuButton<CityPreset>(
+              // Şehir Menüsü: EN ÜSTTE "📍 Mevcut Konum (GPS)"!
+              PopupMenuButton<String>(
                 tooltip: appSettings.t('city_select'),
-                icon: const Icon(Icons.location_city_outlined),
-                onSelected: widget.onSelectCity,
-                itemBuilder: (_) => ChannelDatabase.cities
-                    .map((c) => PopupMenuItem(value: c, child: Text(c.name)))
-                    .toList(),
-              ),
-              IconButton(
-                tooltip: 'GPS',
-                icon: Icon(Icons.my_location, color: accent),
-                onPressed: widget.onRequestGps,
+                icon: const Icon(Icons.location_on_outlined),
+                onSelected: (val) {
+                  if (val == '__gps__') {
+                    widget.onRequestGps();
+                  } else {
+                    final city = ChannelDatabase.cities.firstWhere((c) => c.name == val);
+                    widget.onSelectCity(city);
+                  }
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem<String>(
+                    value: '__gps__',
+                    child: Row(
+                      children: [
+                        Icon(Icons.my_location, size: 18, color: accent),
+                        const SizedBox(width: 8),
+                        Text(
+                          appSettings.t('current_location'),
+                          style: TextStyle(fontWeight: FontWeight.bold, color: accent),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuDivider(),
+                  ...ChannelDatabase.cities.map(
+                    (c) => PopupMenuItem<String>(value: c.name, child: Text(c.name)),
+                  ),
+                ],
               ),
               IconButton(
                 tooltip: appSettings.t('guide_tooltip'),
@@ -250,111 +270,105 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
           body: ListView(
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
             children: [
-              // 1. ŞIK UYDU KARTI (Değiştir Butonlu)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                decoration: BoxDecoration(
-                  color: cardBg,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: accent.withOpacity(0.22)),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 46,
-                      height: 46,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [accent, accent.withOpacity(0.55)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
+              // 1. ÖZGÜN DARG ORBITAL HEDEF BAR
+              InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: _openSatellitePicker,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  decoration: BoxDecoration(
+                    color: surfaceBg,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: accent.withOpacity(0.32)),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: accent.withOpacity(0.16),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: accent.withOpacity(0.55)),
                         ),
-                        shape: BoxShape.circle,
+                        child: Text(
+                          '${widget.selectedSatellite.longitudeDeg.abs().toStringAsFixed(1)}°${widget.selectedSatellite.longitudeDeg >= 0 ? 'E' : 'W'}',
+                          style: TextStyle(color: accent, fontWeight: FontWeight.w900, fontSize: 13),
+                        ),
                       ),
-                      child: const Icon(Icons.sensors, color: Colors.white, size: 24),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            appSettings.t('sat_select').toUpperCase(),
-                            style: TextStyle(
-                              fontSize: 10,
-                              letterSpacing: 1.0,
-                              fontWeight: FontWeight.w700,
-                              color: theme.colorScheme.onSurface.withOpacity(0.55),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              widget.selectedSatellite.shortName,
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
                             ),
-                          ),
-                          Text(
-                            widget.selectedSatellite.shortName,
-                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                          ),
-                          Text(
-                            widget.selectedSatellite.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11.5, color: theme.colorScheme.onSurface.withOpacity(0.6)),
-                          ),
-                        ],
+                            Text(
+                              widget.selectedSatellite.region,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11.5, color: theme.colorScheme.onSurface.withOpacity(0.6)),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    FilledButton.tonal(
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                      ),
-                      onPressed: _openSatellitePicker,
-                      child: Text(appSettings.t('change_sat'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
-                    ),
-                  ],
+                      Icon(Icons.swap_horiz, color: accent),
+                    ],
+                  ),
                 ),
               ),
 
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
 
-              // 2. ANA PUSULA / HARİTA PANELİ
-              Container(
-                padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
-                decoration: BoxDecoration(
-                  color: panelBg,
-                  borderRadius: BorderRadius.circular(26),
-                  border: Border.all(color: accent.withOpacity(0.24)),
-                ),
-                child: Column(
-                  children: [
-                    // [ Pusula | Harita ] Şık Hap Seçici
-                    Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: isDark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.06),
-                        borderRadius: BorderRadius.circular(28),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _modePill(
-                            selected: !_showMap,
-                            icon: Icons.explore,
-                            label: appSettings.t('compass_mode'),
-                            onTap: () => setState(() => _showMap = false),
-                          ),
-                          _modePill(
-                            selected: _showMap,
-                            icon: Icons.map_outlined,
-                            label: appSettings.t('map_mode'),
-                            onTap: () => setState(() => _showMap = true),
-                          ),
-                        ],
-                      ),
+              // 2. ÖZGÜN RADAR SEÇİCİ (Radar Pusula | Canlı Harita)
+              Row(
+                children: [
+                  Expanded(
+                    child: _radarTabBtn(
+                      selected: !_showMap,
+                      icon: Icons.radar,
+                      label: appSettings.t('compass_mode'),
+                      accent: accent,
+                      isDark: isDark,
+                      onTap: () => setState(() => _showMap = false),
                     ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _radarTabBtn(
+                      selected: _showMap,
+                      icon: Icons.public,
+                      label: appSettings.t('map_mode'),
+                      accent: accent,
+                      isDark: isDark,
+                      onTap: () {
+                        setState(() => _showMap = true);
+                        Future.delayed(const Duration(milliseconds: 120), () {
+                          if (mounted && _showMap && _rotateMapWithCompass && _mapReady) {
+                            try {
+                              _mapController.rotate(-_headingNotifier.value);
+                            } catch (_) {}
+                          }
+                        });
+                      },
+                    ),
+                  ),
+                ],
+              ),
 
-                    const SizedBox(height: 16),
+              const SizedBox(height: 12),
 
-                    // PUSULA GÖRÜNÜMÜ veya CANLI UYDU HARİTASI
-                    if (!_showMap)
-                      ValueListenableBuilder<double>(
+              // 3. ANA RADAR PUSULA veya CANLI DÖNEN UYDU HARİTASI
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: radarBg,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: accent.withOpacity(0.28)),
+                ),
+                child: !_showMap
+                    ? ValueListenableBuilder<double>(
                         valueListenable: _headingNotifier,
                         builder: (_, heading, __) {
                           final diff = SatelliteMath.shortestAngleDelta(heading, angles.azimuthDeg);
@@ -362,10 +376,10 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
                           return Column(
                             children: [
                               SizedBox(
-                                width: 268,
-                                height: 268,
+                                width: 264,
+                                height: 264,
                                 child: CustomPaint(
-                                  painter: _ProCompassDialPainter(
+                                  painter: _DargRadarCompassPainter(
                                     headingDeg: heading,
                                     targetAzimuthDeg: angles.azimuthDeg,
                                     locked: locked,
@@ -375,81 +389,86 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(height: 16),
-                              _buildAlignmentStatusCard(locked, diff, isDark),
+                              const SizedBox(height: 12),
+                              _buildHudLockBanner(locked, diff, accent, isDark),
                             ],
                           );
                         },
                       )
-                    else
-                      _buildSatelliteMapView(angles, isDark),
+                    : _buildLiveRotatingMap(angles, accent, isDark),
+              ),
+
+              const SizedBox(height: 12),
+
+              // 4. ÖZGÜN HUD TELEMETRİ ŞERİDİ
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                decoration: BoxDecoration(
+                  color: surfaceBg,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: accent.withOpacity(0.2)),
+                ),
+                child: Row(
+                  children: [
+                    _TelemetryStat(
+                      label: appSettings.t('ar_azimuth').toUpperCase(),
+                      value: '${angles.azimuthDeg.toStringAsFixed(1)}°',
+                      sub: _cardinalLabel(angles.azimuthDeg),
+                      color: accent,
+                    ),
+                    Container(width: 1, height: 42, color: theme.colorScheme.onSurface.withOpacity(0.12)),
+                    _TelemetryStat(
+                      label: appSettings.t('ar_elevation').toUpperCase(),
+                      value: '${angles.elevationDeg.toStringAsFixed(1)}°',
+                      sub: 'Offset ${(angles.elevationDeg - appSettings.defaultDishOffsetDeg).clamp(0, 85).toStringAsFixed(1)}°',
+                      color: Colors.amberAccent,
+                    ),
+                    Container(width: 1, height: 42, color: theme.colorScheme.onSurface.withOpacity(0.12)),
+                    _TelemetryStat(
+                      label: appSettings.t('ar_skew').toUpperCase(),
+                      value: '${angles.lnbSkewDeg >= 0 ? '+' : ''}${angles.lnbSkewDeg.toStringAsFixed(1)}°',
+                      sub: _clockPositionText(angles.lnbSkewDeg),
+                      color: Colors.greenAccent,
+                    ),
                   ],
                 ),
               ),
 
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
 
-              // 3. ÜÇLÜ METRİK KARTLARI (Azimut • Yükseklik • LNB Açısı)
-              Row(
-                children: [
-                  _ProMetricCard(
-                    icon: Icons.navigation_outlined,
-                    title: appSettings.t('ar_azimuth'),
-                    value: '${angles.azimuthDeg.toStringAsFixed(0)}°',
-                    sub: '${_cardinalLabel(angles.azimuthDeg)} • ${appSettings.t('compass_mode')}',
-                    color: accent,
-                    bg: cardBg,
-                  ),
-                  const SizedBox(width: 8),
-                  _ProMetricCard(
-                    icon: Icons.vertical_align_top,
-                    title: appSettings.t('ar_elevation'),
-                    value: '${angles.elevationDeg.toStringAsFixed(1)}°',
-                    sub: appSettings.t('compass_elev'),
-                    color: Colors.amberAccent,
-                    bg: cardBg,
-                  ),
-                  const SizedBox(width: 8),
-                  _ProMetricCard(
-                    icon: Icons.rotate_right,
-                    title: appSettings.t('ar_skew'),
-                    value: '${angles.lnbSkewDeg >= 0 ? '+' : ''}${angles.lnbSkewDeg.toStringAsFixed(1)}°',
-                    sub: _clockPositionText(angles.lnbSkewDeg),
-                    color: Colors.greenAccent,
-                    bg: cardBg,
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 14),
-
-              // 4. SAAT KADRANLI LNB DURUŞU
+              // 5. SAAT KADRANLI LNB KILAVUZU
               Container(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: cardBg,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: Colors.greenAccent.withOpacity(0.28)),
+                  color: surfaceBg,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: Colors.greenAccent.withOpacity(0.24)),
                 ),
-                child: Column(
+                child: Row(
                   children: [
-                    Text(
-                      appSettings.t('compass_skew').toUpperCase(),
-                      style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold, fontSize: 12.5),
-                    ),
-                    const SizedBox(height: 12),
                     SizedBox(
-                      width: 155,
-                      height: 155,
+                      width: 108,
+                      height: 108,
                       child: CustomPaint(
                         painter: _ClockLnbPainter(skewDeg: angles.lnbSkewDeg),
                       ),
                     ),
-                    const SizedBox(height: 10),
-                    Text(
-                      _simpleLnbGuide(angles.lnbSkewDeg),
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 13, height: 1.35, fontWeight: FontWeight.w500),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            appSettings.t('compass_skew').toUpperCase(),
+                            style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.w800, fontSize: 12),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            _simpleLnbGuide(angles.lnbSkewDeg),
+                            style: const TextStyle(fontSize: 13, height: 1.4, fontWeight: FontWeight.w500),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -461,35 +480,39 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
     );
   }
 
-  Widget _modePill({
+  Widget _radarTabBtn({
     required bool selected,
     required IconData icon,
     required String label,
+    required Color accent,
+    required bool isDark,
     required VoidCallback onTap,
   }) {
-    return GestureDetector(
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+        padding: const EdgeInsets.symmetric(vertical: 10),
         decoration: BoxDecoration(
-          color: selected ? Colors.white : Colors.transparent,
-          borderRadius: BorderRadius.circular(24),
+          color: selected ? accent.withOpacity(0.18) : (isDark ? const Color(0xFF0E172A) : Colors.white),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: selected ? accent : (isDark ? Colors.white12 : Colors.black12),
+            width: selected ? 1.8 : 1.0,
+          ),
         ),
         child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              icon,
-              size: 16,
-              color: selected ? const Color(0xFF0F172A) : Colors.white70,
-            ),
+            Icon(icon, size: 17, color: selected ? accent : null),
             const SizedBox(width: 6),
             Text(
               label,
               style: TextStyle(
-                color: selected ? const Color(0xFF0F172A) : Colors.white70,
-                fontWeight: FontWeight.bold,
+                fontWeight: FontWeight.w800,
                 fontSize: 13,
+                color: selected ? accent : null,
               ),
             ),
           ],
@@ -498,53 +521,38 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
     );
   }
 
-  Widget _buildAlignmentStatusCard(bool locked, double diff, bool isDark) {
+  Widget _buildHudLockBanner(bool locked, double diff, Color accent, bool isDark) {
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
+      duration: const Duration(milliseconds: 180),
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: locked
-            ? const Color(0xFF0F3D34)
-            : (isDark ? Colors.white.withOpacity(0.06) : Colors.amber.shade50),
-        borderRadius: BorderRadius.circular(16),
+        color: locked ? Colors.green.shade800.withOpacity(0.85) : accent.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: locked ? Colors.greenAccent.withOpacity(0.65) : Colors.amberAccent.withOpacity(0.45),
+          color: locked ? Colors.greenAccent : accent.withOpacity(0.45),
+          width: locked ? 1.8 : 1.0,
         ),
       ),
       child: Row(
         children: [
           Icon(
-            locked ? Icons.check_circle : Icons.explore,
-            color: locked ? Colors.greenAccent : Colors.amberAccent,
-            size: 28,
+            locked ? Icons.gps_fixed : Icons.rotate_right,
+            color: locked ? Colors.greenAccent : accent,
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  locked
-                      ? appSettings.t('aligned_title')
-                      : (diff > 0
-                          ? '${appSettings.t('ar_turn_right')} ${diff.abs().toStringAsFixed(0)}° →'
-                          : '← ${appSettings.t('ar_turn_left')} ${diff.abs().toStringAsFixed(0)}°'),
-                  style: TextStyle(
-                    color: locked ? Colors.white : Colors.amberAccent,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 15,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  appSettings.t('aligned_sub'),
-                  style: TextStyle(
-                    color: locked ? Colors.white70 : Theme.of(context).colorScheme.onSurface.withOpacity(0.65),
-                    fontSize: 12,
-                  ),
-                ),
-              ],
+            child: Text(
+              locked
+                  ? '${appSettings.t('aligned_title')} • ${appSettings.t('aligned_sub')}'
+                  : (diff > 0
+                      ? '${appSettings.t('ar_turn_right')} ${diff.abs().toStringAsFixed(0)}° →'
+                      : '← ${appSettings.t('ar_turn_left')} ${diff.abs().toStringAsFixed(0)}°'),
+              style: TextStyle(
+                color: locked ? Colors.white : (isDark ? Colors.white : const Color(0xFF0F172A)),
+                fontWeight: FontWeight.w800,
+                fontSize: 13,
+              ),
             ),
           ),
         ],
@@ -552,10 +560,10 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
     );
   }
 
-  /// CANLI UYDU HARİTASI GÖRÜNÜMÜ (Çatı Üstü Turuncu Sinyal Işını + Zoom + Uydu/Sokak Katmanı)
-  Widget _buildSatelliteMapView(SatelliteLookAngles angles, bool isDark) {
+  /// CANLI DÖNEN UYDU HARİTASI: Telefonu çevirdikçe harita anlık olarak döner!
+  Widget _buildLiveRotatingMap(SatelliteLookAngles angles, Color accent, bool isDark) {
     final userPos = LatLng(widget.userLat, widget.userLon);
-    final beamEnd = _destinationPoint(widget.userLat, widget.userLon, angles.azimuthDeg, 450);
+    final beamEnd = _destinationPoint(widget.userLat, widget.userLon, angles.azimuthDeg, 500);
 
     return ValueListenableBuilder<double>(
       valueListenable: _headingNotifier,
@@ -566,15 +574,15 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
         return Column(
           children: [
             ClipRRect(
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(18),
               child: Container(
                 height: 300,
                 decoration: BoxDecoration(
                   border: Border.all(
-                    color: locked ? Colors.greenAccent : Colors.orangeAccent,
-                    width: 2.5,
+                    color: locked ? Colors.greenAccent : accent,
+                    width: 2.2,
                   ),
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(18),
                 ),
                 child: Stack(
                   children: [
@@ -583,8 +591,17 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
                       options: MapOptions(
                         initialCenter: userPos,
                         initialZoom: _mapZoom,
+                        initialRotation: _rotateMapWithCompass ? -heading : 0.0,
                         minZoom: 5,
                         maxZoom: 19,
+                        onMapReady: () {
+                          _mapReady = true;
+                          if (_rotateMapWithCompass) {
+                            try {
+                              _mapController.rotate(-_headingNotifier.value);
+                            } catch (_) {}
+                          }
+                        },
                       ),
                       children: [
                         TileLayer(
@@ -593,12 +610,12 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
                               : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                           userAgentPackageName: 'com.dargstudio.satalignpro',
                         ),
-                        // Çatıdan uydu yönüne uzanan parlak turuncu sinyal çizgisi
+                        // Hedef uyduya uzanan parlak ışın çizgisi
                         PolylineLayer(
                           polylines: [
                             Polyline(
                               points: [userPos, beamEnd],
-                              color: locked ? Colors.greenAccent : const Color(0xFFFF8C00),
+                              color: locked ? Colors.greenAccent : accent,
                               strokeWidth: 5.5,
                             ),
                           ],
@@ -611,14 +628,11 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
                               height: 26,
                               child: Container(
                                 decoration: BoxDecoration(
-                                  color: Colors.blueAccent,
+                                  color: Colors.cyanAccent,
                                   shape: BoxShape.circle,
-                                  border: Border.all(color: Colors.white, width: 3.5),
+                                  border: Border.all(color: Colors.white, width: 3),
                                   boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.blueAccent.withOpacity(0.6),
-                                      blurRadius: 10,
-                                    ),
+                                    BoxShadow(color: accent.withOpacity(0.7), blurRadius: 10),
                                   ],
                                 ),
                               ),
@@ -627,19 +641,64 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
                         ),
                       ],
                     ),
-                    // Sağ üst harita kontrolleri (Katman değiştir, +, -)
+
+                    // Üst ortada sabit telefon yön nişangahı (harita döndüğünde ışın buraya hizalanır!)
+                    Positioned(
+                      top: 6,
+                      left: 0,
+                      right: 0,
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: locked ? Colors.green.shade700 : const Color(0xCC0F172A),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: locked ? Colors.greenAccent : accent),
+                          ),
+                          child: Text(
+                            '▲ ${heading.round()}° ${_cardinalLabel(heading)}',
+                            style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    // Sağ üst harita kontrolleri (Canlı Dönüş, Uydu/Sokak, +, -)
                     Positioned(
                       right: 10,
                       top: 10,
                       child: Column(
                         children: [
                           _mapCtrlBtn(
+                            icon: _rotateMapWithCompass ? Icons.explore : Icons.explore_off,
+                            active: _rotateMapWithCompass,
+                            accent: accent,
+                            tooltip: _rotateMapWithCompass
+                                ? appSettings.t('map_rotate_on')
+                                : appSettings.t('map_rotate_off'),
+                            onTap: () {
+                              setState(() => _rotateMapWithCompass = !_rotateMapWithCompass);
+                              if (_mapReady) {
+                                try {
+                                  _mapController.rotate(_rotateMapWithCompass ? -_headingNotifier.value : 0.0);
+                                } catch (_) {}
+                              }
+                            },
+                          ),
+                          const SizedBox(height: 6),
+                          _mapCtrlBtn(
                             icon: _satelliteTiles ? Icons.layers : Icons.satellite_alt,
+                            active: false,
+                            accent: accent,
+                            tooltip: 'Layer',
                             onTap: () => setState(() => _satelliteTiles = !_satelliteTiles),
                           ),
                           const SizedBox(height: 6),
                           _mapCtrlBtn(
                             icon: Icons.add,
+                            active: false,
+                            accent: accent,
+                            tooltip: '+',
                             onTap: () {
                               _mapZoom = (_mapZoom + 1).clamp(5.0, 19.0);
                               try {
@@ -650,6 +709,9 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
                           const SizedBox(height: 6),
                           _mapCtrlBtn(
                             icon: Icons.remove,
+                            active: false,
+                            accent: accent,
+                            tooltip: '-',
                             onTap: () {
                               _mapZoom = (_mapZoom - 1).clamp(5.0, 19.0);
                               try {
@@ -665,104 +727,79 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
               ),
             ),
             const SizedBox(height: 10),
-            Text(
-              appSettings.t('map_beam_tip'),
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.72)),
-            ),
-            const SizedBox(height: 10),
-            _buildAlignmentStatusCard(locked, diff, isDark),
+            _buildHudLockBanner(locked, diff, accent, isDark),
           ],
         );
       },
     );
   }
 
-  Widget _mapCtrlBtn({required IconData icon, required VoidCallback onTap}) {
-    return Material(
-      color: const Color(0xCC1E293B),
-      shape: const CircleBorder(),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Icon(icon, color: Colors.white, size: 20),
+  Widget _mapCtrlBtn({
+    required IconData icon,
+    required bool active,
+    required Color accent,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: active ? accent : const Color(0xCC0F172A),
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Icon(icon, color: active ? Colors.black : Colors.white, size: 19),
+          ),
         ),
       ),
     );
   }
 }
 
-class _ProMetricCard extends StatelessWidget {
-  const _ProMetricCard({
-    required this.icon,
-    required this.title,
+class _TelemetryStat extends StatelessWidget {
+  const _TelemetryStat({
+    required this.label,
     required this.value,
     required this.sub,
     required this.color,
-    required this.bg,
   });
 
-  final IconData icon;
-  final String title;
+  final String label;
   final String value;
   final String sub;
   final Color color;
-  final Color bg;
 
   @override
   Widget build(BuildContext context) {
     return Expanded(
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: color.withOpacity(0.22)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 14, color: color),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              value,
-              style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              sub,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 10.5,
-                color: Theme.of(context).colorScheme.onSurface.withOpacity(0.58),
-              ),
-            ),
-          ],
-        ),
+      child: Column(
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: color.withOpacity(0.9)),
+          ),
+          const SizedBox(height: 4),
+          Text(value, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+          Text(
+            sub,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 10.5, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.55)),
+          ),
+        ],
       ),
     );
   }
 }
 
-/// Ekran görüntüsündeki gibi neon yeşil kilit halkalı, dev merkez dereceli Pro Pusula Kadranı!
-class _ProCompassDialPainter extends CustomPainter {
-  _ProCompassDialPainter({
+/// Özgün DARG Studio Havacılık/Radar HUD Pusula Kadranı!
+class _DargRadarCompassPainter extends CustomPainter {
+  _DargRadarCompassPainter({
     required this.headingDeg,
     required this.targetAzimuthDeg,
     required this.locked,
@@ -781,124 +818,100 @@ class _ProCompassDialPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final radius = size.width / 2 - 12;
-    final ringColor = locked ? const Color(0xFF10E875) : accent;
+    final radius = size.width / 2 - 14;
+    final hudColor = locked ? const Color(0xFF00E676) : accent;
 
-    // Dış neon parıltı halkası
-    canvas.drawCircle(
-      center,
-      radius,
-      Paint()
-        ..color = ringColor.withOpacity(locked ? 0.25 : 0.12)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12),
-    );
-    canvas.drawCircle(center, radius, Paint()..color = const Color(0xFF0A1228));
-    canvas.drawCircle(
-      center,
-      radius,
-      Paint()
-        ..color = ringColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = locked ? 3.5 : 2.2,
-    );
+    // Radar arka planı + iç içe menzil halkaları
+    canvas.drawCircle(center, radius, Paint()..color = const Color(0xFF060E1D));
+    for (final factor in [0.35, 0.62, 0.85, 1.0]) {
+      canvas.drawCircle(
+        center,
+        radius * factor,
+        Paint()
+          ..color = hudColor.withOpacity(factor == 1.0 ? 0.85 : 0.16)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = factor == 1.0 ? (locked ? 3.2 : 2.0) : 1.0,
+      );
+    }
 
-    // Dönen kadran (derece çizgileri + K/D/G/B + hedef uydu rozeti)
+    // Sabit radar artı eksenleri
+    canvas.drawLine(Offset(center.dx - radius, center.dy), Offset(center.dx + radius, center.dy), Paint()..color = Colors.white10..strokeWidth = 1);
+    canvas.drawLine(Offset(center.dx, center.dy - radius), Offset(center.dx, center.dy + radius), Paint()..color = Colors.white10..strokeWidth = 1);
+
+    // Dönen radar katmanı
     canvas.save();
     canvas.translate(center.dx, center.dy);
     canvas.rotate(-headingDeg * math.pi / 180.0);
 
-    for (int deg = 0; deg < 360; deg += 5) {
+    // Hedef uyduya uzanan radar ışın demeti (merkezden kenara)
+    final targetRad = (targetAzimuthDeg - 90) * math.pi / 180.0;
+    final beamEnd = Offset(math.cos(targetRad) * (radius - 10), math.sin(targetRad) * (radius - 10));
+    canvas.drawLine(
+      Offset.zero,
+      beamEnd,
+      Paint()
+        ..color = hudColor.withOpacity(0.75)
+        ..strokeWidth = 3.5
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // Derece çentikleri
+    for (int deg = 0; deg < 360; deg += 10) {
       final rad = (deg - 90) * math.pi / 180.0;
       final isMajor = deg % 30 == 0;
-      final inner = radius - (isMajor ? 14 : 7);
+      final inner = radius - (isMajor ? 12 : 6);
       canvas.drawLine(
         Offset(math.cos(rad) * inner, math.sin(rad) * inner),
-        Offset(math.cos(rad) * (radius - 2), math.sin(rad) * (radius - 2)),
+        Offset(math.cos(rad) * radius, math.sin(rad) * radius),
         Paint()
-          ..color = isMajor ? Colors.white60 : Colors.white24
+          ..color = isMajor ? Colors.white54 : Colors.white24
           ..strokeWidth = isMajor ? 1.8 : 1.0,
       );
-
-      if (isMajor && deg % 90 != 0) {
-        final tr = radius - 30;
-        _drawText(
-          canvas,
-          '$deg',
-          Offset(math.cos(rad) * tr, math.sin(rad) * tr),
-          Colors.white54,
-          11,
-          FontWeight.w600,
-        );
-      }
     }
 
-    // K / D / G / B (veya N / E / S / W)
+    // Ana yön harfleri
     final cardinals = isTr
-        ? [('K', 0.0, Colors.redAccent), ('D', 90.0, Colors.white), ('G', 180.0, Colors.white), ('B', 270.0, Colors.white)]
-        : [('N', 0.0, Colors.redAccent), ('E', 90.0, Colors.white), ('S', 180.0, Colors.white), ('W', 270.0, Colors.white)];
+        ? [('K', 0.0, Colors.redAccent), ('D', 90.0, Colors.white70), ('G', 180.0, Colors.white70), ('B', 270.0, Colors.white70)]
+        : [('N', 0.0, Colors.redAccent), ('E', 90.0, Colors.white70), ('S', 180.0, Colors.white70), ('W', 270.0, Colors.white70)];
     for (final (label, deg, col) in cardinals) {
       final rad = (deg - 90) * math.pi / 180.0;
-      final cr = radius - 34;
-      _drawText(
-        canvas,
-        label,
-        Offset(math.cos(rad) * cr, math.sin(rad) * cr),
-        col,
-        15,
-        FontWeight.w900,
-      );
+      final cr = radius - 26;
+      _drawText(canvas, label, Offset(math.cos(rad) * cr, math.sin(rad) * cr), col, 14, FontWeight.w900);
     }
 
-    // Hedef uydu yeşil rozeti
-    final targetRad = (targetAzimuthDeg - 90) * math.pi / 180.0;
-    final badgePos = Offset(math.cos(targetRad) * (radius - 16), math.sin(targetRad) * (radius - 16));
-    canvas.drawCircle(badgePos, 15, Paint()..color = const Color(0xFF10E875));
+    // Hedef uydu radar noktası
+    canvas.drawCircle(beamEnd, 10, Paint()..color = hudColor);
     canvas.drawCircle(
-      badgePos,
+      beamEnd,
       15,
       Paint()
-        ..color = Colors.white
+        ..color = hudColor.withOpacity(0.4)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2,
     );
-    _drawText(canvas, '📡', badgePos, Colors.white, 13, FontWeight.bold);
 
     canvas.restore();
 
-    // Üst sabit yeşil üçgen ibre
+    // Üst sabit radar nişangah oku
     final tri = Path()
-      ..moveTo(center.dx, center.dy - radius - 8)
-      ..lineTo(center.dx - 7, center.dy - radius - 20)
-      ..lineTo(center.dx + 7, center.dy - radius - 20)
+      ..moveTo(center.dx, center.dy - radius - 4)
+      ..lineTo(center.dx - 7, center.dy - radius - 16)
+      ..lineTo(center.dx + 7, center.dy - radius - 16)
       ..close();
-    canvas.drawPath(tri, Paint()..color = ringColor);
+    canvas.drawPath(tri, Paint()..color = hudColor);
 
-    // İç çember + Dev Derece + Yön Harfi
+    // Merkez HUD dijital kapsül
+    canvas.drawCircle(center, radius * 0.34, Paint()..color = const Color(0xFF0A1428));
     canvas.drawCircle(
       center,
-      radius * 0.48,
+      radius * 0.34,
       Paint()
-        ..color = ringColor.withOpacity(0.55)
+        ..color = hudColor.withOpacity(0.75)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6,
+        ..strokeWidth = 2,
     );
-
-    _drawText(
-      canvas,
-      '${headingDeg.round()}°',
-      Offset(center.dx, center.dy - 10),
-      Colors.white,
-      40,
-      FontWeight.w900,
-    );
-    _drawText(
-      canvas,
-      cardinalText,
-      Offset(center.dx, center.dy + 26),
-      ringColor,
-      18,
-      FontWeight.w800,
-    );
+    _drawText(canvas, '${headingDeg.round()}°', Offset(center.dx, center.dy - 7), Colors.white, 28, FontWeight.w900);
+    _drawText(canvas, cardinalText, Offset(center.dx, center.dy + 17), hudColor, 14, FontWeight.w800);
   }
 
   void _drawText(Canvas canvas, String text, Offset pos, Color color, double size, FontWeight weight) {
@@ -913,7 +926,7 @@ class _ProCompassDialPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _ProCompassDialPainter oldDelegate) =>
+  bool shouldRepaint(covariant _DargRadarCompassPainter oldDelegate) =>
       oldDelegate.headingDeg != headingDeg ||
       oldDelegate.targetAzimuthDeg != targetAzimuthDeg ||
       oldDelegate.locked != locked;
@@ -926,9 +939,9 @@ class _ClockLnbPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final c = Offset(size.width / 2, size.height / 2);
-    final r = size.width / 2 - 12;
+    final r = size.width / 2 - 8;
 
-    canvas.drawCircle(c, r, Paint()..color = const Color(0xFF0A101E));
+    canvas.drawCircle(c, r, Paint()..color = const Color(0xFF070F1F));
     canvas.drawCircle(
       c,
       r,
@@ -940,30 +953,31 @@ class _ClockLnbPainter extends CustomPainter {
 
     for (int h = 1; h <= 12; h++) {
       final rad = (h * 30 - 90) * math.pi / 180.0;
-      final pOuter = Offset(c.dx + math.cos(rad) * r, c.dy + math.sin(rad) * r);
-      final pInner = Offset(c.dx + math.cos(rad) * (r - 8), c.dy + math.sin(rad) * (r - 8));
-      canvas.drawLine(pInner, pOuter, Paint()..color = h == 6 ? Colors.greenAccent : Colors.white30..strokeWidth = h == 6 ? 2.5 : 1.5);
+      canvas.drawLine(
+        Offset(c.dx + math.cos(rad) * (r - 6), c.dy + math.sin(rad) * (r - 6)),
+        Offset(c.dx + math.cos(rad) * r, c.dy + math.sin(rad) * r),
+        Paint()..color = h == 6 ? Colors.greenAccent : Colors.white30..strokeWidth = h == 6 ? 2.5 : 1.2,
+      );
     }
 
-    // LNB dönüş kolu
     canvas.save();
     canvas.translate(c.dx, c.dy);
     canvas.rotate(skewDeg * math.pi / 180.0);
-    canvas.drawCircle(Offset.zero, 16, Paint()..color = Colors.greenAccent.withOpacity(0.22));
+    canvas.drawCircle(Offset.zero, 12, Paint()..color = Colors.greenAccent.withOpacity(0.22));
     canvas.drawCircle(
       Offset.zero,
-      16,
+      12,
       Paint()
         ..color = Colors.greenAccent
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.4,
+        ..strokeWidth = 2.2,
     );
     canvas.drawLine(
-      const Offset(0, 16),
-      Offset(0, r - 14),
+      const Offset(0, 12),
+      Offset(0, r - 10),
       Paint()
         ..color = Colors.greenAccent
-        ..strokeWidth = 5
+        ..strokeWidth = 4.5
         ..strokeCap = StrokeCap.round,
     );
     canvas.restore();

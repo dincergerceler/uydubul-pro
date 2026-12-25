@@ -631,6 +631,21 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                     ),
                     if (_dishAlignMode) ...[
                       const SizedBox(height: 10),
+                      // Canlı Hareketli Çanak Anten + Hedef Gölge Görseli!
+                      SizedBox(
+                        height: 82,
+                        width: double.infinity,
+                        child: CustomPaint(
+                          painter: _LiveArDishPainter(
+                            targetTiltDeg: targetDishFace,
+                            liveTiltDeg: _liveDishPitchDeg,
+                            tiltOk: tiltOk,
+                            dirOk: dirOk,
+                            accent: Theme.of(context).colorScheme.primary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [22.0, 24.0, 0.0].map((deg) {
@@ -759,6 +774,143 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
             : '↓ ${appSettings.t('ar_tilt_down')} ${dEl.abs().toStringAsFixed(0)}°');
     return '$azPart • $elPart';
   }
+}
+
+class _LiveArDishPainter extends CustomPainter {
+  _LiveArDishPainter({
+    required this.targetTiltDeg,
+    required this.liveTiltDeg,
+    required this.tiltOk,
+    required this.dirOk,
+    required this.accent,
+  });
+
+  final double targetTiltDeg;
+  final double liveTiltDeg;
+  final bool tiltOk;
+  final bool dirOk;
+  final Color accent;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bgRect = RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(14));
+    canvas.drawRRect(bgRect, Paint()..color = Colors.white.withOpacity(0.05));
+
+    final pivot = Offset(size.width * 0.36, size.height * 0.56);
+
+    // Sabit montaj direği
+    canvas.drawLine(
+      Offset(pivot.dx - 16, size.height - 6),
+      Offset(pivot.dx - 16, pivot.dy - 8),
+      Paint()
+        ..color = Colors.white38
+        ..strokeWidth = 4
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // 1) Yeşil Hedef Çanak Gölgesi (olması gereken eğim!)
+    _drawDishAtAngle(
+      canvas,
+      pivot,
+      targetTiltDeg,
+      Colors.greenAccent.withOpacity(0.45),
+      strokeWidth: 3.0,
+      drawSignalBeam: true,
+    );
+
+    // 2) Canlı Hareketli Çanak (telefonu eğdikçe canlı eğilir!)
+    _drawDishAtAngle(
+      canvas,
+      pivot,
+      liveTiltDeg,
+      tiltOk ? Colors.greenAccent : accent,
+      strokeWidth: 4.0,
+      drawSignalBeam: false,
+    );
+
+    // Sağ tarafta canlı durum özeti
+    final statusX = size.width * 0.60;
+    final tp1 = TextPainter(
+      text: TextSpan(
+        text: '${liveTiltDeg.toStringAsFixed(1)}° → ${targetTiltDeg.toStringAsFixed(1)}°',
+        style: TextStyle(
+          color: tiltOk ? Colors.greenAccent : Colors.white,
+          fontSize: 15,
+          fontWeight: FontWeight.w900,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp1.paint(canvas, Offset(statusX, size.height * 0.24));
+
+    final tp2 = TextPainter(
+      text: TextSpan(
+        text: tiltOk && dirOk ? '✓ LOCKED' : (tiltOk ? 'EĞİM ✓' : '↑↓ TILT'),
+        style: TextStyle(
+          color: tiltOk ? Colors.greenAccent : Colors.amberAccent,
+          fontSize: 11.5,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp2.paint(canvas, Offset(statusX, size.height * 0.55));
+  }
+
+  void _drawDishAtAngle(
+    Canvas canvas,
+    Offset pivot,
+    double tiltDeg,
+    Color color, {
+    required double strokeWidth,
+    required bool drawSignalBeam,
+  }) {
+    canvas.save();
+    canvas.translate(pivot.dx, pivot.dy);
+    canvas.rotate(-tiltDeg.clamp(-10.0, 75.0) * math.pi / 180.0);
+
+    // Parabolik çanak yayı
+    final dish = Path()
+      ..moveTo(4, -26)
+      ..quadraticBezierTo(-10, 0, 4, 26);
+    canvas.drawPath(
+      dish,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // LNB kolu + LNB kafası
+    canvas.drawLine(
+      const Offset(2, 16),
+      const Offset(34, 2),
+      Paint()
+        ..color = color
+        ..strokeWidth = 2.4,
+    );
+    canvas.drawCircle(const Offset(36, 1), 4.5, Paint()..color = color);
+
+    // Hedef sinyal ışını dalgası
+    if (drawSignalBeam) {
+      canvas.drawLine(
+        const Offset(42, -2),
+        const Offset(72, -16),
+        Paint()
+          ..color = Colors.greenAccent.withOpacity(0.55)
+          ..strokeWidth = 2,
+      );
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _LiveArDishPainter oldDelegate) =>
+      oldDelegate.liveTiltDeg != liveTiltDeg ||
+      oldDelegate.targetTiltDeg != targetTiltDeg ||
+      oldDelegate.tiltOk != tiltOk ||
+      oldDelegate.dirOk != dirOk;
 }
 
 class _LiveDishStepBadge extends StatelessWidget {
