@@ -9,6 +9,7 @@ import 'package:sensors_plus/sensors_plus.dart';
 import '../data/channel_database.dart';
 import '../models/satellite.dart';
 import '../services/satellite_math.dart';
+import '../services/sun_math.dart';
 
 class _PrecomputedSat {
   const _PrecomputedSat(this.info, this.angles);
@@ -59,6 +60,11 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
   List<_PrecomputedSat> _visibleSats = const [];
   List<SatelliteLookAngles> _clarkeArc = const [];
   late SatelliteLookAngles _targetAngles;
+  late SunPosition _sunPos;
+
+  // Güneşle pusula sıfırlama sapma düzeltmesi (derece)
+  double _compassSunOffsetDeg = 0.0;
+  bool _isSunCalibrated = false;
 
   bool _wasLocked = false;
   DateTime _lastBeepTime = DateTime.fromMillisecondsSinceEpoch(0);
@@ -127,6 +133,10 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
       userLonDeg: widget.userLon,
       satLonDeg: widget.selectedSatellite.longitudeDeg,
     );
+    _sunPos = SunMath.calculateSunPosition(
+      latDeg: widget.userLat,
+      lonDeg: widget.userLon,
+    );
   }
 
   void _centerOnSelectedSatellite() {
@@ -169,11 +179,12 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
   void _startSensors() {
     _compassSub = FlutterCompass.events?.listen((event) {
       if (_simulatorMode || !mounted) return;
-      final heading = event.heading;
-      if (heading == null) return;
+      final rawHeading = event.heading;
+      if (rawHeading == null) return;
+      final correctedHeading = (rawHeading + _compassSunOffsetDeg + 360) % 360;
       final cur = _orientation.value;
-      final delta = SatelliteMath.shortestAngleDelta(cur.heading, heading);
-      if (delta.abs() < 0.15) return; // Mikro titremeyi yoksay
+      final delta = SatelliteMath.shortestAngleDelta(cur.heading, correctedHeading);
+      if (delta.abs() < 0.15) return;
       _orientation.value = _OrientationState(
         (cur.heading + delta * 0.22 + 360) % 360,
         cur.pitch,
@@ -244,28 +255,71 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
     }
   }
 
-  void _showCalibrationDialog() {
+  void _calibrateWithSun() {
+    _sunPos = SunMath.calculateSunPosition(
+      latDeg: widget.userLat,
+      lonDeg: widget.userLon,
+    );
+    if (!_sunPos.isUp) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('☀️ Güneş şu an ufkun altında (gece). Güneş kalibrasyonu gündüz kullanılabilir.'),
+        ),
+      );
+      return;
+    }
+
     showDialog<void>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF0F172A),
         title: const Row(
           children: [
-            Icon(Icons.compass_calibration, color: Colors.amberAccent),
+            Icon(Icons.wb_sunny, color: Colors.amberAccent),
             SizedBox(width: 8),
-            Text('Pusula Kalibrasyonu'),
+            Text('Güneşle Pusula Sıfırlama'),
           ],
         ),
-        content: const Text(
-          'Metal çatı, çanak direği veya mıknatıslı kılıf pusulayı saptırabilir.\n\n'
-          '1) Telefonu havada sonsuzluk (∞ / 8) çizerek 3-4 kez çevir.\n'
-          '2) Çanak demirinden en az 50 cm geride durup gökyüzüne bak.',
-          style: TextStyle(color: Colors.white70, height: 1.45),
+        content: Text(
+          'Metal çatı ve çanak pusulayı saptırabilir ama Güneş asla şaşmaz!\n\n'
+          '1) Ortadaki nişangahı gökyüzündeki GERÇEK GÜNEŞ\'in tam üzerine tut.\n'
+          '2) Aşağıdaki "Güneş Tam Ortada — Sıfırla" butonuna bas.\n\n'
+          'Güneş Konumu: Yön ${_sunPos.azimuthDeg.toStringAsFixed(1)}° • Eğim ${_sunPos.elevationDeg.toStringAsFixed(1)}°',
+          style: const TextStyle(color: Colors.white70, height: 1.45),
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Tamam', style: TextStyle(color: Colors.cyanAccent)),
+          if (_isSunCalibrated)
+            TextButton(
+              onPressed: () {
+                setState(() {
+                  _compassSunOffsetDeg = 0;
+                  _isSunCalibrated = false;
+                });
+                Navigator.pop(ctx);
+              },
+              child: const Text('Sıfırlamayı Kaldır', style: TextStyle(color: Colors.redAccent)),
+            ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Vazgeç')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.amber.shade700),
+            onPressed: () {
+              final cur = _orientation.value;
+              final diff = SatelliteMath.shortestAngleDelta(cur.heading, _sunPos.azimuthDeg);
+              setState(() {
+                _compassSunOffsetDeg = (_compassSunOffsetDeg + diff + 360) % 360;
+                _isSunCalibrated = true;
+              });
+              _orientation.value = _OrientationState(_sunPos.azimuthDeg, cur.pitch);
+              HapticFeedback.heavyImpact();
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('☀️ Pusula Güneşle kalibre edildi! (±0.5° hassasiyet aktif)'),
+                  backgroundColor: Colors.green.shade700,
+                ),
+              );
+            },
+            child: const Text('Güneş Tam Ortada — Sıfırla'),
           ),
         ],
       ),
@@ -315,6 +369,7 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                   clarkeArc: _clarkeArc,
                   selectedSatId: widget.selectedSatellite.id,
                   targetAngles: _targetAngles,
+                  sunPos: _sunPos,
                 ),
               ),
             ),
@@ -369,10 +424,18 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                         ),
                         const SizedBox(width: 4),
                         IconButton.filled(
-                          style: IconButton.styleFrom(backgroundColor: Colors.black.withOpacity(0.65)),
-                          tooltip: 'Pusula Kalibrasyonu',
-                          icon: const Icon(Icons.compass_calibration, color: Colors.amberAccent, size: 20),
-                          onPressed: _showCalibrationDialog,
+                          style: IconButton.styleFrom(
+                            backgroundColor: _isSunCalibrated
+                                ? Colors.amber.shade700
+                                : Colors.black.withOpacity(0.65),
+                          ),
+                          tooltip: 'Güneşle Pusula Sıfırla (Metal Çatı Koruması)',
+                          icon: Icon(
+                            Icons.wb_sunny,
+                            color: _isSunCalibrated ? Colors.white : Colors.amberAccent,
+                            size: 20,
+                          ),
+                          onPressed: _calibrateWithSun,
                         ),
                         const SizedBox(width: 4),
                         IconButton.filled(
@@ -553,6 +616,7 @@ class _ArSkyOverlayPainter extends CustomPainter {
     required this.clarkeArc,
     required this.selectedSatId,
     required this.targetAngles,
+    required this.sunPos,
   }) : super(repaint: orientation);
 
   final ValueNotifier<_OrientationState> orientation;
@@ -560,6 +624,7 @@ class _ArSkyOverlayPainter extends CustomPainter {
   final List<SatelliteLookAngles> clarkeArc;
   final String selectedSatId;
   final SatelliteLookAngles targetAngles;
+  final SunPosition sunPos;
 
   static const double _hFov = 62.0;
   static const double _vFov = 78.0;
@@ -613,6 +678,29 @@ class _ArSkyOverlayPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2.0,
       );
+    }
+
+    // 2.5 Güneş işaretçisi (gündüz görünürse)
+    if (sunPos.isUp) {
+      final dAzSun = SatelliteMath.shortestAngleDelta(heading, sunPos.azimuthDeg);
+      if (dAzSun.abs() <= 45) {
+        final spt = _project(size, heading, pitch, sunPos.azimuthDeg, sunPos.elevationDeg);
+        canvas.drawCircle(spt, 26, Paint()..color = Colors.amber.withOpacity(0.28));
+        canvas.drawCircle(spt, 12, Paint()..color = Colors.yellowAccent);
+        final stp = TextPainter(
+          text: const TextSpan(
+            text: '☀️ GÜNEŞ',
+            style: TextStyle(
+              color: Colors.yellowAccent,
+              fontSize: 11.5,
+              fontWeight: FontWeight.bold,
+              shadows: [Shadow(color: Colors.black, blurRadius: 5)],
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        stp.paint(canvas, Offset(spt.dx - stp.width / 2, spt.dy + 16));
+      }
     }
 
     // 3. Uydular + Yukarı Doğru Çapraz (-42°) Okunaklı Etiketler

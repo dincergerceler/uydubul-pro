@@ -6,7 +6,7 @@ import 'screens/ar_sky_finder_screen.dart';
 import 'screens/channel_search_screen.dart';
 import 'screens/compass_lnb_screen.dart';
 import 'screens/jobs_ledger_screen.dart';
-import 'screens/news_updates_screen.dart';
+import 'screens/precision_dish_screen.dart';
 import 'screens/splash_intro_screen.dart';
 import 'services/frequency_sync_service.dart';
 
@@ -55,6 +55,7 @@ class _MainHomeShellState extends State<MainHomeShell> {
 
   SatelliteInfo _selectedSatellite = ChannelDatabase.satellites.first;
   List<ChannelFrequency> _channels = ChannelDatabase.defaultChannels;
+  String _lastUpdatedText = 'Çevrimdışı Paket';
 
   @override
   void initState() {
@@ -63,11 +64,15 @@ class _MainHomeShellState extends State<MainHomeShell> {
     _tryFetchGpsLocation();
   }
 
-  Future<void> _loadChannels({bool forceRemote = false}) async {
-    final loaded = await FrequencySyncService.loadChannels(forceRemote: forceRemote);
+  Future<SyncResult> _loadChannels({bool forceRemote = false}) async {
+    final res = await FrequencySyncService.loadChannels(forceRemote: forceRemote);
     if (mounted) {
-      setState(() => _channels = loaded);
+      setState(() {
+        _channels = res.channels;
+        _lastUpdatedText = res.updatedAtText;
+      });
     }
+    return res;
   }
 
   Future<void> _tryFetchGpsLocation() async {
@@ -126,9 +131,14 @@ class _MainHomeShellState extends State<MainHomeShell> {
       ),
       ChannelSearchScreen(
         channels: _channels,
+        lastUpdatedText: _lastUpdatedText,
         onRefresh: () => _loadChannels(forceRemote: true),
       ),
-      const NewsUpdatesScreen(),
+      PrecisionDishScreen(
+        userLat: _userLat,
+        userLon: _userLon,
+        selectedSatellite: _selectedSatellite,
+      ),
       const JobsLedgerScreen(),
     ];
 
@@ -159,9 +169,9 @@ class _MainHomeShellState extends State<MainHomeShell> {
             label: 'Frekans',
           ),
           NavigationDestination(
-            icon: Icon(Icons.campaign_outlined),
-            selectedIcon: Icon(Icons.campaign, color: Colors.cyanAccent),
-            label: 'Duyuru',
+            icon: Icon(Icons.straighten_outlined),
+            selectedIcon: Icon(Icons.straighten, color: Colors.cyanAccent),
+            label: 'Hassas',
           ),
           NavigationDestination(
             icon: Icon(Icons.book_outlined),

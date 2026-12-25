@@ -1,23 +1,23 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../data/channel_database.dart';
 import '../models/satellite.dart';
+import '../services/frequency_sync_service.dart';
 
-/// 8.800+ Kanallı, Logolu, 33 Uydulu Global Frekans Arama Ekranı:
-/// - "tv8" yazıldığında Türksat, Hotbird (İtalya), Hellas Sat, Thor (İsveç) dahil TÜM uydulardaki
-///   eşleşen kanalları logoları, uydusu ve frekansıyla anında listeler!
-/// - Favori Kanallar (★) ve "+ Kanal Ekle" (kalıcı yerel kayıt) destekli.
+/// 8.800+ Kanallı, Logolu, 33 Uydulu Global Frekans Arama Ekranı.
+/// Sağ üstteki Yenile (↻) butonu internetten tüm uyduların en güncel frekanslarını anlık çeker ve telefona kaydeder.
 class ChannelSearchScreen extends StatefulWidget {
   const ChannelSearchScreen({
     super.key,
     required this.channels,
+    required this.lastUpdatedText,
     required this.onRefresh,
   });
 
   final List<ChannelFrequency> channels;
-  final Future<void> Function() onRefresh;
+  final String lastUpdatedText;
+  final Future<SyncResult> Function() onRefresh;
 
   @override
   State<ChannelSearchScreen> createState() => _ChannelSearchScreenState();
@@ -25,7 +25,6 @@ class ChannelSearchScreen extends StatefulWidget {
 
 class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
   static const _favKey = 'uydubul_fav_channels';
-  static const _customKey = 'uydubul_custom_channels';
 
   final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
@@ -35,31 +34,23 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
   bool _isRefreshing = false;
 
   Set<String> _favorites = {};
-  List<ChannelFrequency> _customChannels = [];
 
   @override
   void initState() {
     super.initState();
-    _loadLocalPrefs();
+    _loadFavorites();
   }
 
-  Future<void> _loadLocalPrefs() async {
+  Future<void> _loadFavorites() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final favList = prefs.getStringList(_favKey) ?? [];
-      final rawCustom = prefs.getString(_customKey);
-      final parsedCustom = <ChannelFrequency>[];
-      if (rawCustom != null && rawCustom.isNotEmpty) {
-        final decoded = jsonDecode(rawCustom) as List<dynamic>;
-        for (final item in decoded) {
-          parsedCustom.add(ChannelFrequency.fromJson(item as Map<String, dynamic>));
-        }
+      // Eski "deneme" özel kanal kaydını tamamen sil
+      if (prefs.containsKey('uydubul_custom_channels')) {
+        await prefs.remove('uydubul_custom_channels');
       }
+      final favList = prefs.getStringList(_favKey) ?? [];
       if (mounted) {
-        setState(() {
-          _favorites = favList.toSet();
-          _customChannels = parsedCustom;
-        });
+        setState(() => _favorites = favList.toSet());
       }
     } catch (_) {}
   }
@@ -78,15 +69,6 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
     } catch (_) {}
   }
 
-  Future<void> _saveCustomChannel(ChannelFrequency ch) async {
-    setState(() => _customChannels.insert(0, ch));
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final encoded = jsonEncode(_customChannels.map((e) => e.toJson()).toList());
-      await prefs.setString(_customKey, encoded);
-    } catch (_) {}
-  }
-
   @override
   void dispose() {
     _searchCtrl.dispose();
@@ -95,14 +77,11 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
 
   static String _compact(String s) => s.toLowerCase().replaceAll(RegExp(r'[\s\-\.,_]+'), '');
 
-  List<ChannelFrequency> get _allChannels => [..._customChannels, ...widget.channels];
-
   List<ChannelFrequency> get _filteredChannels {
     final q = _query.trim().toLowerCase();
     final qCompact = _compact(q);
 
-    // Kullanıcı arama yaparken tüm uydularda arasın (özel bir uydu seçmediyse)
-    return _allChannels.where((c) {
+    return widget.channels.where((c) {
       if (_selectedSatId != 'all' && c.satelliteId != _selectedSatId) return false;
       if (_onlyFreeToAir && !c.isFreeToAir) return false;
       final favId = '${c.satelliteId}|${c.channelName}';
@@ -132,101 +111,19 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
     );
   }
 
-  void _openAddChannelDialog() {
-    final nameCtrl = TextEditingController();
-    final freqCtrl = TextEditingController(text: '12380');
-    final srCtrl = TextEditingController(text: '27500');
-    String pol = 'V';
-    String satId = 'turksat_42e';
-
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: const Color(0xFF0F172A),
-          title: const Text('Yeni Kanal / Frekans Ekle'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Kanal Adı (ör: TRT 1 HD)'),
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: satId,
-                  dropdownColor: const Color(0xFF1E293B),
-                  decoration: const InputDecoration(labelText: 'Uydu'),
-                  items: ChannelDatabase.satellites
-                      .map((s) => DropdownMenuItem(value: s.id, child: Text(s.shortName)))
-                      .toList(),
-                  onChanged: (v) => setDialogState(() => satId = v ?? 'turksat_42e'),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: freqCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Frekans (MHz)'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: srCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Sembol (SR)'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'V', label: Text('Dikey (V)')),
-                    ButtonSegment(value: 'H', label: Text('Yatay (H)')),
-                  ],
-                  selected: {pol},
-                  onSelectionChanged: (s) => setDialogState(() => pol = s.first),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('İptal')),
-            FilledButton(
-              onPressed: () {
-                final name = nameCtrl.text.trim();
-                final freq = int.tryParse(freqCtrl.text.trim()) ?? 0;
-                final sr = int.tryParse(srCtrl.text.trim()) ?? 30000;
-                if (name.isEmpty || freq <= 0) return;
-
-                final sat = ChannelDatabase.satellites.firstWhere(
-                  (s) => s.id == satId,
-                  orElse: () => ChannelDatabase.satellites.first,
-                );
-
-                _saveCustomChannel(ChannelFrequency(
-                  satelliteId: sat.id,
-                  satelliteName: sat.shortName,
-                  channelName: name,
-                  frequencyMhz: freq,
-                  polarization: pol,
-                  symbolRate: sr,
-                  fec: '3/4',
-                  modulation: 'DVB-S2',
-                  quality: 'HD',
-                  isFreeToAir: true,
-                  category: 'Özel',
-                ));
-                Navigator.pop(ctx);
-              },
-              child: const Text('Kaydet'),
-            ),
-          ],
+  Future<void> _handleLiveRefresh() async {
+    setState(() => _isRefreshing = true);
+    final res = await widget.onRefresh();
+    if (!mounted) return;
+    setState(() => _isRefreshing = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: res.fromInternet ? Colors.green.shade700 : Colors.orange.shade800,
+        content: Text(
+          res.fromInternet
+              ? '✓ ${res.channels.length} kanal internetten canlı güncellendi! (${res.updatedAtText})'
+              : 'İnternet bağlantısı yok — çevrimdışı ${res.channels.length} kanal gösteriliyor.',
         ),
       ),
     );
@@ -240,10 +137,19 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
       backgroundColor: const Color(0xFF0A101E),
       appBar: AppBar(
         backgroundColor: const Color(0xFF0F172A),
-        title: Text('Frekans Ara (${results.length})'),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Frekans Ara (${results.length})', style: const TextStyle(fontSize: 17)),
+            Text(
+              'Güncelleme: ${widget.lastUpdatedText}',
+              style: const TextStyle(fontSize: 11, color: Colors.white54),
+            ),
+          ],
+        ),
         actions: [
           IconButton(
-            tooltip: 'İnternetten Güncel Kanalları Çek',
+            tooltip: 'Tüm Uyduların Frekanslarını Anlık Güncelle',
             icon: _isRefreshing
                 ? const SizedBox(
                     width: 18,
@@ -251,24 +157,12 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
                     child: CircularProgressIndicator(strokeWidth: 2, color: Colors.cyanAccent),
                   )
                 : const Icon(Icons.sync, color: Colors.cyanAccent),
-            onPressed: _isRefreshing
-                ? null
-                : () async {
-                    setState(() => _isRefreshing = true);
-                    await widget.onRefresh();
-                    if (mounted) {
-                      setState(() => _isRefreshing = false);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Kanal listesi güncel (${widget.channels.length} kanal)!')),
-                      );
-                    }
-                  },
+            onPressed: _isRefreshing ? null : _handleLiveRefresh,
           ),
         ],
       ),
       body: Column(
         children: [
-          // Arama Kutusu
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
             child: TextField(
@@ -297,8 +191,6 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
               ),
             ),
           ),
-
-          // Tüm 33 Uydu Seçici + Favoriler + Şifresiz Filtresi
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
             child: Row(
@@ -347,15 +239,13 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
               ],
             ),
           ),
-
-          // Kanal Sonuç Listesi (Logolu)
           Expanded(
             child: results.isEmpty
                 ? const Center(
                     child: Text('Aradığın kriterde kanal bulunamadı.', style: TextStyle(color: Colors.white54)),
                   )
                 : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 84),
+                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
                     itemCount: results.length,
                     itemBuilder: (context, index) {
                       final ch = results[index];
@@ -374,7 +264,6 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
-                              // Gerçek Kanal Logosu (çevrimdışıyken veya logo yoksa şık baş harf kutusu)
                               _ChannelLogoBox(name: ch.channelName, logoUrl: ch.logoUrl),
                               const SizedBox(width: 11),
                               Expanded(
@@ -484,22 +373,14 @@ class _ChannelLogoBox extends StatelessWidget {
               errorBuilder: (_, __, ___) => Center(
                 child: Text(
                   initials,
-                  style: const TextStyle(
-                    color: Color(0xFF0F172A),
-                    fontWeight: FontWeight.w900,
-                    fontSize: 15,
-                  ),
+                  style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w900, fontSize: 15),
                 ),
               ),
             )
           : Center(
               child: Text(
                 initials,
-                style: const TextStyle(
-                  color: Colors.cyanAccent,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 15,
-                ),
+                style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.w900, fontSize: 15),
               ),
             ),
     );
