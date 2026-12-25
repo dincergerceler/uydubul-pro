@@ -233,10 +233,29 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
     final dAz = SatelliteMath.shortestAngleDelta(cur.heading, _targetAngles.azimuthDeg);
     final dEl = _targetAngles.elevationDeg - cur.pitch;
     final totalErr = math.sqrt(dAz * dAz + dEl * dEl);
-    final pct = _targetAngles.isVisible
-        ? ((1.0 - (totalErr / 45.0)).clamp(0.0, 1.0) * 100).round()
-        : 0;
-    final locked = dAz.abs() <= 3.5 && dEl.abs() <= 3.5 && _targetAngles.isVisible;
+
+    int pct;
+    bool locked;
+    if (_dishAlignMode) {
+      // Canlı Çanak Ayar Modunda sinyal yüzdesi doğrudan yapılan Yön + Eğim + LNB ayarına göre seviyelenir!
+      final targetDishFace = (_targetAngles.elevationDeg - _dishOffsetDeg).clamp(0.0, 85.0);
+      final dishTiltErr = (targetDishFace - _liveDishPitchDeg).abs();
+      final lnbErr = (_targetAngles.lnbSkewDeg - _liveRollDeg).abs();
+
+      final azScore = (1.0 - (dAz.abs() / 35.0)).clamp(0.0, 1.0);
+      final tiltScore = (1.0 - (dishTiltErr / 18.0)).clamp(0.0, 1.0);
+      final lnbScore = (1.0 - (lnbErr / 25.0)).clamp(0.0, 1.0);
+
+      pct = _targetAngles.isVisible
+          ? ((azScore * 0.45 + tiltScore * 0.45 + lnbScore * 0.10) * 100).round()
+          : 0;
+      locked = dAz.abs() <= 3.5 && dishTiltErr <= 1.0 && _targetAngles.isVisible;
+    } else {
+      pct = _targetAngles.isVisible
+          ? ((1.0 - (totalErr / 45.0)).clamp(0.0, 1.0) * 100).round()
+          : 0;
+      locked = dAz.abs() <= 3.5 && dEl.abs() <= 3.5 && _targetAngles.isVisible;
+    }
 
     if (locked && !_wasLocked) {
       _wasLocked = true;
