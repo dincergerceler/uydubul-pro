@@ -10,7 +10,7 @@ void main() {
     expect(find.text('AR'), findsOneWidget);
     expect(find.text('Pusula'), findsOneWidget);
     expect(find.text('Frekans'), findsOneWidget);
-    expect(find.text('Araçlar'), findsOneWidget);
+    expect(find.text('Duyuru'), findsOneWidget);
     expect(find.text('Defter'), findsOneWidget);
   });
 

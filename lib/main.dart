@@ -5,8 +5,8 @@ import 'models/satellite.dart';
 import 'screens/ar_sky_finder_screen.dart';
 import 'screens/channel_search_screen.dart';
 import 'screens/compass_lnb_screen.dart';
-import 'screens/installer_tools_screen.dart';
 import 'screens/jobs_ledger_screen.dart';
+import 'screens/news_updates_screen.dart';
 import 'screens/splash_intro_screen.dart';
 import 'services/frequency_sync_service.dart';
 
@@ -128,9 +128,7 @@ class _MainHomeShellState extends State<MainHomeShell> {
         channels: _channels,
         onRefresh: () => _loadChannels(forceRemote: true),
       ),
-      InstallerToolsScreen(
-        selectedSatellite: _selectedSatellite,
-      ),
+      const NewsUpdatesScreen(),
       const JobsLedgerScreen(),
     ];
 
@@ -161,9 +159,9 @@ class _MainHomeShellState extends State<MainHomeShell> {
             label: 'Frekans',
           ),
           NavigationDestination(
-            icon: Icon(Icons.handyman_outlined),
-            selectedIcon: Icon(Icons.handyman, color: Colors.cyanAccent),
-            label: 'Araçlar',
+            icon: Icon(Icons.campaign_outlined),
+            selectedIcon: Icon(Icons.campaign, color: Colors.cyanAccent),
+            label: 'Duyuru',
           ),
           NavigationDestination(
             icon: Icon(Icons.book_outlined),

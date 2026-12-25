@@ -969,14 +969,61 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
     );
   }
 
+  Future<void> _confirmAndDeleteFolder(String folderName) async {
+    if (folderName == 'Tümü' || folderName == 'Genel') return;
+    final affectedCount = _jobs.where((j) => j.folder == folderName).length;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF0F172A),
+        title: const Row(
+          children: [
+            Icon(Icons.folder_delete, color: Colors.redAccent),
+            SizedBox(width: 8),
+            Text('Klasörü Sil'),
+          ],
+        ),
+        content: Text(
+          '"$folderName" klasörünü silmek istediğine emin misin?'
+          '${affectedCount > 0 ? '\n\nNot: İçindeki $affectedCount müşteri kaydı silinmez, güvenli şekilde "Genel" klasörüne taşınır.' : ''}',
+          style: const TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Vazgeç')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Klasörü Sil'),
+          ),
+        ],
+      ),
+    );
+
+    if (ok == true) {
+      setState(() {
+        for (final j in _jobs) {
+          if (j.folder == folderName) j.folder = 'Genel';
+        }
+        _folders.remove(folderName);
+        if (_selectedFolder == folderName) _selectedFolder = 'Tümü';
+      });
+      await _persist();
+    }
+  }
+
   Widget _folderChip(String name, int count) {
     final selected = _selectedFolder == name;
+    final canDelete = name != 'Tümü' && name != 'Genel';
     return Padding(
       padding: const EdgeInsets.only(right: 6),
-      child: ChoiceChip(
+      child: InputChip(
         label: Text('$name ($count)', style: const TextStyle(fontSize: 12)),
         selected: selected,
         selectedColor: const Color(0xFF0284C7),
+        deleteIcon: canDelete ? const Icon(Icons.close, size: 15, color: Colors.white70) : null,
+        deleteButtonTooltipMessage: 'Klasörü Sil',
+        onDeleted: canDelete ? () => _confirmAndDeleteFolder(name) : null,
         onSelected: (_) {
           setState(() {
             _selectedFolder = name;

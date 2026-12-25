@@ -10,7 +10,22 @@ import '../data/channel_database.dart';
 import '../models/satellite.dart';
 import '../services/satellite_math.dart';
 
-/// AR Gökyüzü Pro: Canlı kamera + Satfinder yaklaştıkça hızlanan bip/titreşim + %0-100 hizalama barı + pusula kalibrasyonu.
+class _PrecomputedSat {
+  const _PrecomputedSat(this.info, this.angles);
+  final SatelliteInfo info;
+  final SatelliteLookAngles angles;
+}
+
+class _OrientationState {
+  const _OrientationState(this.heading, this.pitch);
+  final double heading;
+  final double pitch;
+}
+
+/// Akıcı 60 FPS AR Gökyüzü Uydu Bulucu:
+/// - Sensörler ValueNotifier üzerinden sadece CustomPaint'i yeniler (CameraPreview ve HUD takılmaz!)
+/// - 33 uydu açısı ve Clarke Kuşağı önceden hesaplanır (her karede sıfır ağır matematik!)
+/// - Uydu isimleri yukarı doğru çapraz (-42°) yazılarak üst üste binmeden net okunur.
 class ArSkyFinderScreen extends StatefulWidget {
   const ArSkyFinderScreen({
     super.key,
@@ -37,18 +52,32 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
   bool _simulatorMode = false;
   bool _satfinderBeepEnabled = true;
 
-  double _headingDeg = 160.0;
-  double _pitchDeg = 40.0;
+  // 60 FPS pürüzsüz AR çizimi için ayrı ValueNotifier (tüm ekranı rebuild etmez!)
+  final ValueNotifier<_OrientationState> _orientation =
+      ValueNotifier(const _OrientationState(160.0, 40.0));
+
+  List<_PrecomputedSat> _visibleSats = const [];
+  List<SatelliteLookAngles> _clarkeArc = const [];
+  late SatelliteLookAngles _targetAngles;
+
   bool _wasLocked = false;
   DateTime _lastBeepTime = DateTime.fromMillisecondsSinceEpoch(0);
 
   StreamSubscription<CompassEvent>? _compassSub;
   StreamSubscription<AccelerometerEvent>? _accelSub;
-  Timer? _satfinderTimer;
+  Timer? _hudAndBeepTimer;
+
+  // HUD değerleri 10 FPS ile güncellenir (sıfır takılma)
+  double _hudDAz = 0;
+  double _hudDEl = 0;
+  int _hudSignalPercent = 0;
+  bool _hudIsLocked = false;
 
   @override
   void initState() {
     super.initState();
+    _recomputeSkyData();
+
     final isMobile = !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.iOS ||
             defaultTargetPlatform == TargetPlatform.android);
@@ -61,54 +90,50 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
       _centerOnSelectedSatellite();
     }
 
-    // Satfinder yaklaştıkça hızlanan bip + titreşim döngüsü
-    _satfinderTimer = Timer.periodic(const Duration(milliseconds: 90), (_) {
-      _tickSatfinderBeep();
+    _hudAndBeepTimer = Timer.periodic(const Duration(milliseconds: 110), (_) {
+      _updateHudAndBeep();
     });
   }
 
-  void _tickSatfinderBeep() {
-    if (!_satfinderBeepEnabled || !mounted) return;
-    final target = SatelliteMath.calculateLookAngles(
-      userLatDeg: widget.userLat,
-      userLonDeg: widget.userLon,
-      satLonDeg: widget.selectedSatellite.longitudeDeg,
-    );
-    if (!target.isVisible) return;
-
-    final dAz = SatelliteMath.shortestAngleDelta(_headingDeg, target.azimuthDeg).abs();
-    final dEl = (target.elevationDeg - _pitchDeg).abs();
-    final totalErr = math.sqrt(dAz * dAz + dEl * dEl);
-
-    if (totalErr > 32.0) return;
-
-    // Hata küçüldükçe bip aralığı 750ms -> 130ms'ye düşer
-    final intervalMs = totalErr <= 3.5
-        ? 140
-        : (140 + ((totalErr - 3.5) / 28.5) * 620).round();
-
-    final now = DateTime.now();
-    if (now.difference(_lastBeepTime).inMilliseconds >= intervalMs) {
-      _lastBeepTime = now;
-      SystemSound.play(SystemSoundType.click);
-      if (totalErr <= 3.5) {
-        HapticFeedback.mediumImpact();
-      } else {
-        HapticFeedback.selectionClick();
-      }
+  @override
+  void didUpdateWidget(covariant ArSkyFinderScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.userLat != widget.userLat ||
+        oldWidget.userLon != widget.userLon ||
+        oldWidget.selectedSatellite.id != widget.selectedSatellite.id) {
+      _recomputeSkyData();
     }
   }
 
-  void _centerOnSelectedSatellite() {
-    final target = SatelliteMath.calculateLookAngles(
+  void _recomputeSkyData() {
+    _clarkeArc = SatelliteMath.generateClarkeBeltArc(
+      userLatDeg: widget.userLat,
+      userLonDeg: widget.userLon,
+    );
+    final sats = <_PrecomputedSat>[];
+    for (final sat in ChannelDatabase.satellites) {
+      final ang = SatelliteMath.calculateLookAngles(
+        userLatDeg: widget.userLat,
+        userLonDeg: widget.userLon,
+        satLonDeg: sat.longitudeDeg,
+      );
+      if (ang.isVisible) {
+        sats.add(_PrecomputedSat(sat, ang));
+      }
+    }
+    _visibleSats = sats;
+    _targetAngles = SatelliteMath.calculateLookAngles(
       userLatDeg: widget.userLat,
       userLonDeg: widget.userLon,
       satLonDeg: widget.selectedSatellite.longitudeDeg,
     );
-    setState(() {
-      _headingDeg = (target.azimuthDeg - 12 + 360) % 360;
-      _pitchDeg = (target.elevationDeg - 5).clamp(0, 85);
-    });
+  }
+
+  void _centerOnSelectedSatellite() {
+    _orientation.value = _OrientationState(
+      (_targetAngles.azimuthDeg - 10 + 360) % 360,
+      (_targetAngles.elevationDeg - 4).clamp(0.0, 85.0),
+    );
   }
 
   Future<void> _initCamera() async {
@@ -124,7 +149,7 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
       );
       final controller = CameraController(
         backCam,
-        ResolutionPreset.medium,
+        ResolutionPreset.low, // AR arka planında 60 FPS akıcılık için düşük gecikmeli çözünürlük
         enableAudio: false,
       );
       await controller.initialize();
@@ -145,24 +170,78 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
     _compassSub = FlutterCompass.events?.listen((event) {
       if (_simulatorMode || !mounted) return;
       final heading = event.heading;
-      if (heading != null) {
-        setState(() {
-          final delta = SatelliteMath.shortestAngleDelta(_headingDeg, heading);
-          _headingDeg = (_headingDeg + delta * 0.25 + 360) % 360;
-        });
-      }
+      if (heading == null) return;
+      final cur = _orientation.value;
+      final delta = SatelliteMath.shortestAngleDelta(cur.heading, heading);
+      if (delta.abs() < 0.15) return; // Mikro titremeyi yoksay
+      _orientation.value = _OrientationState(
+        (cur.heading + delta * 0.22 + 360) % 360,
+        cur.pitch,
+      );
     });
 
-    _accelSub = accelerometerEventStream().listen((event) {
+    // Normal UI yenileme hızı (20-30Hz, CPU'yu yormaz)
+    _accelSub = accelerometerEventStream(
+      samplingPeriod: const Duration(milliseconds: 40),
+    ).listen((event) {
       if (_simulatorMode || !mounted) return;
       final gNorm = math.sqrt(event.x * event.x + event.y * event.y + event.z * event.z);
       if (gNorm < 0.1) return;
       final pitchRad = math.asin((-event.z / gNorm).clamp(-1.0, 1.0));
-      final rawPitch = pitchRad * 180.0 / math.pi;
-      setState(() {
-        _pitchDeg = _pitchDeg * 0.80 + rawPitch.clamp(-20.0, 88.0) * 0.20;
-      });
+      final rawPitch = (pitchRad * 180.0 / math.pi).clamp(-20.0, 88.0);
+      final cur = _orientation.value;
+      final smoothed = cur.pitch * 0.80 + rawPitch * 0.20;
+      if ((smoothed - cur.pitch).abs() < 0.15) return;
+      _orientation.value = _OrientationState(cur.heading, smoothed);
     });
+  }
+
+  void _updateHudAndBeep() {
+    if (!mounted) return;
+    final cur = _orientation.value;
+    final dAz = SatelliteMath.shortestAngleDelta(cur.heading, _targetAngles.azimuthDeg);
+    final dEl = _targetAngles.elevationDeg - cur.pitch;
+    final totalErr = math.sqrt(dAz * dAz + dEl * dEl);
+    final pct = _targetAngles.isVisible
+        ? ((1.0 - (totalErr / 45.0)).clamp(0.0, 1.0) * 100).round()
+        : 0;
+    final locked = dAz.abs() <= 3.5 && dEl.abs() <= 3.5 && _targetAngles.isVisible;
+
+    if (locked && !_wasLocked) {
+      _wasLocked = true;
+      HapticFeedback.heavyImpact();
+    } else if (!locked) {
+      _wasLocked = false;
+    }
+
+    if (_satfinderBeepEnabled && _targetAngles.isVisible && totalErr <= 30.0) {
+      final intervalMs = locked
+          ? 160
+          : (160 + ((totalErr - 3.5) / 26.5) * 600).round();
+      final now = DateTime.now();
+      if (now.difference(_lastBeepTime).inMilliseconds >= intervalMs) {
+        _lastBeepTime = now;
+        SystemSound.play(SystemSoundType.click);
+        if (locked) {
+          HapticFeedback.mediumImpact();
+        } else {
+          HapticFeedback.selectionClick();
+        }
+      }
+    }
+
+    // Sadece HUD değerleri anlamlı değiştiyse hafif setState yap
+    if ((pct - _hudSignalPercent).abs() >= 1 ||
+        locked != _hudIsLocked ||
+        (dAz - _hudDAz).abs() >= 1.0 ||
+        (dEl - _hudDEl).abs() >= 1.0) {
+      setState(() {
+        _hudDAz = dAz;
+        _hudDEl = dEl;
+        _hudSignalPercent = pct;
+        _hudIsLocked = locked;
+      });
+    }
   }
 
   void _showCalibrationDialog() {
@@ -178,16 +257,15 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
           ],
         ),
         content: const Text(
-          'Metal çatı, çanak direği veya telefon kılıfındaki mıknatıs pusulayı saptırabilir.\n\n'
-          '1) Telefonu havada sonsuzluk (∞ / 8) işareti çizerek 3-4 kez çevir.\n'
-          '2) Çanak demirinden en az 50 cm geride durup gökyüzüne bak.\n'
-          '3) Önünde bina veya ağaç engeli varsa çanağı daha açık noktaya kaydır.',
+          'Metal çatı, çanak direği veya mıknatıslı kılıf pusulayı saptırabilir.\n\n'
+          '1) Telefonu havada sonsuzluk (∞ / 8) çizerek 3-4 kez çevir.\n'
+          '2) Çanak demirinden en az 50 cm geride durup gökyüzüne bak.',
           style: TextStyle(color: Colors.white70, height: 1.45),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Anladım', style: TextStyle(color: Colors.cyanAccent)),
+            child: const Text('Tamam', style: TextStyle(color: Colors.cyanAccent)),
           ),
         ],
       ),
@@ -196,67 +274,52 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
 
   @override
   void dispose() {
-    _satfinderTimer?.cancel();
+    _hudAndBeepTimer?.cancel();
     _compassSub?.cancel();
     _accelSub?.cancel();
     _cameraController?.dispose();
+    _orientation.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final targetAngles = SatelliteMath.calculateLookAngles(
-      userLatDeg: widget.userLat,
-      userLonDeg: widget.userLon,
-      satLonDeg: widget.selectedSatellite.longitudeDeg,
-    );
-
-    final dAz = SatelliteMath.shortestAngleDelta(_headingDeg, targetAngles.azimuthDeg);
-    final dEl = targetAngles.elevationDeg - _pitchDeg;
-    final totalErr = math.sqrt(dAz * dAz + dEl * dEl);
-    final signalPercent = targetAngles.isVisible
-        ? ((1.0 - (totalErr / 45.0)).clamp(0.0, 1.0) * 100).round()
-        : 0;
-    final isLocked = dAz.abs() <= 3.5 && dEl.abs() <= 3.5 && targetAngles.isVisible;
-
-    if (isLocked && !_wasLocked) {
-      _wasLocked = true;
-      HapticFeedback.heavyImpact();
-    } else if (!isLocked) {
-      _wasLocked = false;
-    }
-
     return Scaffold(
       backgroundColor: Colors.black,
       body: GestureDetector(
         onPanUpdate: _simulatorMode
             ? (details) {
-                setState(() {
-                  _headingDeg = (_headingDeg - details.delta.dx * 0.25 + 360) % 360;
-                  _pitchDeg = (_pitchDeg + details.delta.dy * 0.22).clamp(-10.0, 88.0);
-                });
+                final cur = _orientation.value;
+                _orientation.value = _OrientationState(
+                  (cur.heading - details.delta.dx * 0.25 + 360) % 360,
+                  (cur.pitch + details.delta.dy * 0.22).clamp(-10.0, 88.0),
+                );
               }
             : null,
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (!_simulatorMode && _cameraReady && _cameraController != null)
-              CameraPreview(_cameraController!)
-            else
-              _SimulatedSkyBackground(pitchDeg: _pitchDeg),
+            // 1. Kamera arka planı (RepaintBoundary ile izole — asla yeniden çizilmez!)
+            RepaintBoundary(
+              child: (!_simulatorMode && _cameraReady && _cameraController != null)
+                  ? CameraPreview(_cameraController!)
+                  : const _SimulatedSkyBackground(),
+            ),
 
-            CustomPaint(
-              painter: _ArSkyOverlayPainter(
-                headingDeg: _headingDeg,
-                pitchDeg: _pitchDeg,
-                userLat: widget.userLat,
-                userLon: widget.userLon,
-                selectedSatellite: widget.selectedSatellite,
-                isLocked: isLocked,
+            // 2. 60 FPS Akıcı AR Çizim Katmanı (ValueNotifier'a doğrudan bağlı)
+            RepaintBoundary(
+              child: CustomPaint(
+                painter: _ArSkyOverlayPainter(
+                  orientation: _orientation,
+                  visibleSats: _visibleSats,
+                  clarkeArc: _clarkeArc,
+                  selectedSatId: widget.selectedSatellite.id,
+                  targetAngles: _targetAngles,
+                ),
               ),
             ),
 
-            // Üst Kontrol Çubuğu
+            // 3. Üst Kontrol Çubuğu
             SafeArea(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -267,7 +330,7 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                       children: [
                         Expanded(
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                             decoration: BoxDecoration(
                               color: Colors.black.withOpacity(0.68),
                               borderRadius: BorderRadius.circular(14),
@@ -279,18 +342,12 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                                 dropdownColor: const Color(0xFF0F172A),
                                 isExpanded: true,
                                 iconEnabledColor: Colors.cyanAccent,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 14,
-                                ),
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14),
                                 items: ChannelDatabase.satellites
-                                    .map(
-                                      (s) => DropdownMenuItem(
-                                        value: s,
-                                        child: Text('${s.shortName} — ${s.region}', overflow: TextOverflow.ellipsis),
-                                      ),
-                                    )
+                                    .map((s) => DropdownMenuItem(
+                                          value: s,
+                                          child: Text('${s.shortName} — ${s.region}', overflow: TextOverflow.ellipsis),
+                                        ))
                                     .toList(),
                                 onChanged: (sat) {
                                   if (sat != null) widget.onSelectSatellite(sat);
@@ -307,11 +364,7 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                                 : Colors.black.withOpacity(0.65),
                           ),
                           tooltip: 'Satfinder Bip/Titreşim',
-                          icon: Icon(
-                            _satfinderBeepEnabled ? Icons.volume_up : Icons.volume_off,
-                            color: Colors.white,
-                            size: 20,
-                          ),
+                          icon: Icon(_satfinderBeepEnabled ? Icons.volume_up : Icons.volume_off, color: Colors.white, size: 20),
                           onPressed: () => setState(() => _satfinderBeepEnabled = !_satfinderBeepEnabled),
                         ),
                         const SizedBox(width: 4),
@@ -324,9 +377,7 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                         const SizedBox(width: 4),
                         IconButton.filled(
                           style: IconButton.styleFrom(
-                            backgroundColor: _simulatorMode
-                                ? Colors.amber.shade700
-                                : Colors.black.withOpacity(0.65),
+                            backgroundColor: _simulatorMode ? Colors.amber.shade700 : Colors.black.withOpacity(0.65),
                           ),
                           tooltip: _simulatorMode ? 'Simülatör Açık' : 'Canlı Kamera',
                           icon: Icon(_simulatorMode ? Icons.touch_app : Icons.videocam, color: Colors.white, size: 20),
@@ -337,22 +388,22 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                     const SizedBox(height: 8),
                     Center(
                       child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
+                        duration: const Duration(milliseconds: 180),
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                         decoration: BoxDecoration(
-                          color: isLocked
+                          color: _hudIsLocked
                               ? Colors.green.shade600.withOpacity(0.92)
                               : Colors.black.withOpacity(0.74),
                           borderRadius: BorderRadius.circular(24),
                           border: Border.all(
-                            color: isLocked ? Colors.greenAccent : Colors.amberAccent,
+                            color: _hudIsLocked ? Colors.greenAccent : Colors.amberAccent,
                             width: 1.5,
                           ),
                         ),
                         child: Text(
-                          isLocked
-                              ? '✓ ${widget.selectedSatellite.shortName} KİLİTLENDİ! Çanağı sabitle'
-                              : _buildDirectionHint(dAz, dEl),
+                          _hudIsLocked
+                              ? '✓ ${widget.selectedSatellite.shortName} KİLİTLENDİ!'
+                              : _buildDirectionHint(_hudDAz, _hudDEl),
                           style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
                         ),
                       ),
@@ -362,7 +413,7 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
               ),
             ),
 
-            // Alt Usta HUD + Satfinder Sinyal Çubuğu
+            // 4. Alt Hizalama & Açı Kartı
             Positioned(
               left: 12,
               right: 12,
@@ -377,13 +428,12 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Satfinder Hizalama Barı (%0-100)
                     Row(
                       children: [
                         Text(
                           'HİZALAMA',
                           style: TextStyle(
-                            color: isLocked ? Colors.greenAccent : Colors.white70,
+                            color: _hudIsLocked ? Colors.greenAccent : Colors.white70,
                             fontSize: 11,
                             fontWeight: FontWeight.bold,
                           ),
@@ -393,13 +443,13 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(8),
                             child: LinearProgressIndicator(
-                              value: signalPercent / 100.0,
+                              value: _hudSignalPercent / 100.0,
                               minHeight: 10,
                               backgroundColor: Colors.white12,
                               valueColor: AlwaysStoppedAnimation<Color>(
-                                isLocked
+                                _hudIsLocked
                                     ? Colors.greenAccent
-                                    : signalPercent > 60
+                                    : _hudSignalPercent > 60
                                         ? Colors.amberAccent
                                         : Colors.redAccent,
                               ),
@@ -408,9 +458,9 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          '%$signalPercent',
+                          '%$_hudSignalPercent',
                           style: TextStyle(
-                            color: isLocked ? Colors.greenAccent : Colors.amberAccent,
+                            color: _hudIsLocked ? Colors.greenAccent : Colors.amberAccent,
                             fontWeight: FontWeight.w800,
                             fontSize: 13,
                           ),
@@ -422,17 +472,17 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                       children: [
                         _MetricTile(
                           label: 'YÖN (AZIMUTH)',
-                          value: '${targetAngles.azimuthDeg.toStringAsFixed(1)}°',
+                          value: '${_targetAngles.azimuthDeg.toStringAsFixed(1)}°',
                           color: Colors.cyanAccent,
                         ),
                         _MetricTile(
-                          label: 'YÜKSEKLİK (EL)',
-                          value: '${targetAngles.elevationDeg.toStringAsFixed(1)}°',
+                          label: 'EĞİM (EL)',
+                          value: '${_targetAngles.elevationDeg.toStringAsFixed(1)}°',
                           color: Colors.amberAccent,
                         ),
                         _MetricTile(
                           label: 'LNB SKEW',
-                          value: '${targetAngles.lnbSkewDeg.toStringAsFixed(1)}°',
+                          value: '${_targetAngles.lnbSkewDeg.toStringAsFixed(1)}°',
                           color: Colors.greenAccent,
                         ),
                       ],
@@ -450,7 +500,7 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
   String _buildDirectionHint(double dAz, double dEl) {
     final azPart = dAz.abs() <= 3.5
         ? 'Yön Tamam'
-        : (dAz > 0 ? 'Sağa ${dAz.abs().toStringAsFixed(0)}° dön →' : '← Sola ${dAz.abs().toStringAsFixed(0)}° dön');
+        : (dAz > 0 ? 'Sağa ${dAz.abs().toStringAsFixed(0)}° →' : '← Sola ${dAz.abs().toStringAsFixed(0)}°');
     final elPart = dEl.abs() <= 3.5
         ? 'Eğim Tamam'
         : (dEl > 0 ? '↑ Yukarı ${dEl.abs().toStringAsFixed(0)}°' : '↓ Aşağı ${dEl.abs().toStringAsFixed(0)}°');
@@ -479,8 +529,7 @@ class _MetricTile extends StatelessWidget {
 }
 
 class _SimulatedSkyBackground extends StatelessWidget {
-  const _SimulatedSkyBackground({required this.pitchDeg});
-  final double pitchDeg;
+  const _SimulatedSkyBackground();
 
   @override
   Widget build(BuildContext context) {
@@ -499,27 +548,26 @@ class _SimulatedSkyBackground extends StatelessWidget {
 
 class _ArSkyOverlayPainter extends CustomPainter {
   _ArSkyOverlayPainter({
-    required this.headingDeg,
-    required this.pitchDeg,
-    required this.userLat,
-    required this.userLon,
-    required this.selectedSatellite,
-    required this.isLocked,
-  });
+    required this.orientation,
+    required this.visibleSats,
+    required this.clarkeArc,
+    required this.selectedSatId,
+    required this.targetAngles,
+  }) : super(repaint: orientation);
 
-  final double headingDeg;
-  final double pitchDeg;
-  final double userLat;
-  final double userLon;
-  final SatelliteInfo selectedSatellite;
-  final bool isLocked;
+  final ValueNotifier<_OrientationState> orientation;
+  final List<_PrecomputedSat> visibleSats;
+  final List<SatelliteLookAngles> clarkeArc;
+  final String selectedSatId;
+  final SatelliteLookAngles targetAngles;
 
   static const double _hFov = 62.0;
   static const double _vFov = 78.0;
+  static const double _diagAngleRad = -42.0 * math.pi / 180.0; // Yukarı doğru çapraz (-42°)
 
-  Offset _project(Size size, double az, double el) {
-    final dAz = SatelliteMath.shortestAngleDelta(headingDeg, az);
-    final dEl = el - pitchDeg;
+  Offset _project(Size size, double heading, double pitch, double az, double el) {
+    final dAz = SatelliteMath.shortestAngleDelta(heading, az);
+    final dEl = el - pitch;
     final x = size.width * 0.5 + (dAz / (_hFov * 0.5)) * (size.width * 0.5);
     final y = size.height * 0.5 - (dEl / (_vFov * 0.5)) * (size.height * 0.5);
     return Offset(x, y);
@@ -527,22 +575,30 @@ class _ArSkyOverlayPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final horizonY = _project(size, headingDeg, 0).dy;
+    final heading = orientation.value.heading;
+    final pitch = orientation.value.pitch;
+
+    final dAzTarget = SatelliteMath.shortestAngleDelta(heading, targetAngles.azimuthDeg);
+    final dElTarget = targetAngles.elevationDeg - pitch;
+    final isLocked = dAzTarget.abs() <= 3.5 && dElTarget.abs() <= 3.5 && targetAngles.isVisible;
+
+    // 1. Ufuk çizgisi
+    final horizonY = _project(size, heading, pitch, heading, 0).dy;
     if (horizonY > 0 && horizonY < size.height) {
       canvas.drawLine(
         Offset(0, horizonY),
         Offset(size.width, horizonY),
-        Paint()..color = Colors.white.withOpacity(0.28)..strokeWidth = 1.2,
+        Paint()..color = Colors.white.withOpacity(0.26)..strokeWidth = 1.2,
       );
     }
 
-    final arcPoints = SatelliteMath.generateClarkeBeltArc(userLatDeg: userLat, userLonDeg: userLon);
-    if (arcPoints.length >= 2) {
+    // 2. Clarke Kuşağı yayı
+    if (clarkeArc.length >= 2) {
       final arcPath = Path();
       bool started = false;
-      for (final p in arcPoints) {
-        if (SatelliteMath.shortestAngleDelta(headingDeg, p.azimuthDeg).abs() > 70) continue;
-        final pt = _project(size, p.azimuthDeg, p.elevationDeg);
+      for (final p in clarkeArc) {
+        if (SatelliteMath.shortestAngleDelta(heading, p.azimuthDeg).abs() > 65) continue;
+        final pt = _project(size, heading, pitch, p.azimuthDeg, p.elevationDeg);
         if (!started) {
           arcPath.moveTo(pt.dx, pt.dy);
           started = true;
@@ -559,57 +615,77 @@ class _ArSkyOverlayPainter extends CustomPainter {
       );
     }
 
-    for (final sat in ChannelDatabase.satellites) {
-      final angles = SatelliteMath.calculateLookAngles(
-        userLatDeg: userLat,
-        userLonDeg: userLon,
-        satLonDeg: sat.longitudeDeg,
-      );
-      if (!angles.isVisible) continue;
-      if (SatelliteMath.shortestAngleDelta(headingDeg, angles.azimuthDeg).abs() > 55) continue;
+    // 3. Uydular + Yukarı Doğru Çapraz (-42°) Okunaklı Etiketler
+    for (final item in visibleSats) {
+      final dAz = SatelliteMath.shortestAngleDelta(heading, item.angles.azimuthDeg);
+      if (dAz.abs() > 42) continue;
 
-      final pt = _project(size, angles.azimuthDeg, angles.elevationDeg);
-      final isSelected = sat.id == selectedSatellite.id;
+      final pt = _project(size, heading, pitch, item.angles.azimuthDeg, item.angles.elevationDeg);
+      if (pt.dx < -30 || pt.dx > size.width + 30 || pt.dy < -30 || pt.dy > size.height + 30) {
+        continue;
+      }
 
-      canvas.drawCircle(
-        pt,
-        isSelected ? 26 : 14,
-        Paint()..color = (isSelected ? Colors.amberAccent : Colors.cyanAccent).withOpacity(isSelected ? 0.35 : 0.18),
-      );
-      canvas.drawCircle(
-        pt,
-        isSelected ? 10 : 6,
-        Paint()..color = isSelected ? (isLocked ? Colors.greenAccent : Colors.amberAccent) : Colors.cyanAccent,
+      final isSelected = item.info.id == selectedSatId;
+      final dotColor = isSelected ? (isLocked ? Colors.greenAccent : Colors.amberAccent) : Colors.cyanAccent;
+
+      // Uydu noktası & hale
+      canvas.drawCircle(pt, isSelected ? 22 : 11, Paint()..color = dotColor.withOpacity(isSelected ? 0.32 : 0.16));
+      canvas.drawCircle(pt, isSelected ? 8.5 : 4.5, Paint()..color = dotColor);
+
+      // Yukarı doğru çapraz (-42°) etiket — yan yana uydular asla üst üste binmez!
+      canvas.save();
+      canvas.translate(pt.dx, pt.dy);
+      canvas.rotate(_diagAngleRad);
+
+      final leaderLen = isSelected ? 18.0 : 12.0;
+      canvas.drawLine(
+        Offset(isSelected ? 9 : 5, 0),
+        Offset(leaderLen, 0),
+        Paint()..color = dotColor.withOpacity(0.75)..strokeWidth = 1.2,
       );
 
       final tp = TextPainter(
         text: TextSpan(
-          text: sat.shortName,
+          text: item.info.shortName,
           style: TextStyle(
-            color: isSelected ? Colors.amberAccent : Colors.white.withOpacity(0.85),
+            color: isSelected ? Colors.amberAccent : Colors.white.withOpacity(0.92),
             fontSize: isSelected ? 13 : 10.5,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-            shadows: const [Shadow(color: Colors.black, blurRadius: 4)],
+            fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+            shadows: const [Shadow(color: Colors.black, blurRadius: 5)],
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      tp.paint(canvas, Offset(pt.dx - tp.width / 2, pt.dy - (isSelected ? 34 : 24)));
+
+      // Etiket arka plan hapı (parlak gökyüzünde bile net okunur)
+      final pillRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(leaderLen + 2, -tp.height * 0.5 - 2, tp.width + 10, tp.height + 4),
+        const Radius.circular(6),
+      );
+      canvas.drawRRect(
+        pillRect,
+        Paint()..color = Colors.black.withOpacity(isSelected ? 0.72 : 0.48),
+      );
+      tp.paint(canvas, Offset(leaderLen + 7, -tp.height * 0.5));
+      canvas.restore();
     }
 
+    // 4. Merkez Nişangah
     final center = Offset(size.width * 0.5, size.height * 0.5);
     final reticlePaint = Paint()
       ..color = isLocked ? Colors.greenAccent : Colors.white.withOpacity(0.85)
       ..style = PaintingStyle.stroke
       ..strokeWidth = isLocked ? 3.2 : 1.8;
 
-    canvas.drawCircle(center, 34, reticlePaint);
-    canvas.drawLine(Offset(center.dx - 46, center.dy), Offset(center.dx - 22, center.dy), reticlePaint);
-    canvas.drawLine(Offset(center.dx + 22, center.dy), Offset(center.dx + 46, center.dy), reticlePaint);
-    canvas.drawLine(Offset(center.dx, center.dy - 46), Offset(center.dx, center.dy - 22), reticlePaint);
-    canvas.drawLine(Offset(center.dx, center.dy + 22), Offset(center.dx, center.dy + 46), reticlePaint);
+    canvas.drawCircle(center, 32, reticlePaint);
+    canvas.drawLine(Offset(center.dx - 44, center.dy), Offset(center.dx - 20, center.dy), reticlePaint);
+    canvas.drawLine(Offset(center.dx + 20, center.dy), Offset(center.dx + 44, center.dy), reticlePaint);
+    canvas.drawLine(Offset(center.dx, center.dy - 44), Offset(center.dx, center.dy - 20), reticlePaint);
+    canvas.drawLine(Offset(center.dx, center.dy + 20), Offset(center.dx, center.dy + 44), reticlePaint);
   }
 
   @override
-  bool shouldRepaint(covariant _ArSkyOverlayPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _ArSkyOverlayPainter oldDelegate) =>
+      oldDelegate.selectedSatId != selectedSatId ||
+      oldDelegate.visibleSats != visibleSats;
 }

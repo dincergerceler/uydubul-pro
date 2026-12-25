@@ -1,0 +1,42 @@
+[
+  {
+    "title": "Türksat 6A Yayın Geçişi ve Güncel Şebeke Tarama",
+    "date": "Güncel",
+    "tag": "ÖNEMLİ",
+    "satellite": "Türksat 42°E",
+    "frequency": "12380 MHz • Dikey (V) • SR 27500 • FEC 3/4",
+    "summary": "Türksat 3A/4A/5B/6A üzerindeki tüm yeni ve değişen kanalları tek seferde eklemek için uydudan Şebeke Arama (Network Search) açık şekilde tarama yapın."
+  },
+  {
+    "title": "TRT 1 HD / TRT Spor HD / TRT Haber HD Güncel Frekans",
+    "date": "Güncel",
+    "tag": "FREKANS",
+    "satellite": "Türksat 42°E",
+    "frequency": "11794 MHz • Dikey (V) • SR 30000 • FEC 3/4 (DVB-S2)",
+    "summary": "Maç yayınlarında şifre/sinyal sorunu yaşamamak için 11794 V 30000 Türkiye kapsamalı HD paketini kullanın."
+  },
+  {
+    "title": "TV8 HD & TV8.5 HD Güncel Frekans Bilgisi",
+    "date": "Güncel",
+    "tag": "FREKANS",
+    "satellite": "Türksat 42°E",
+    "frequency": "12356 MHz • Yatay (H) • SR 7100 • FEC 2/3 (DVB-S2)",
+    "summary": "TV8 HD ve TV8.5 HD yayınları Türksat 4A üzerinden şifresiz (FTA) olarak izlenebilmektedir."
+  },
+  {
+    "title": "Türksat Doğu Kapsama Otomatik Arama Frekansı",
+    "date": "Güncel",
+    "tag": "TKGS",
+    "satellite": "Türksat 42°E",
+    "frequency": "12423 MHz • Yatay (H) • SR 30000 • FEC 3/4",
+    "summary": "Batı taramasında çıkmayan bölgesel ve doğu kapsamalı kanallar için 12423 H 30000 ile ikinci şebeke taramasını çalıştırın."
+  },
+  {
+    "title": "Azerspace 46°E Spor Paketi (CBC Sport / İdman TV)",
+    "date": "Güncel",
+    "tag": "SPOR",
+    "satellite": "Azerspace 46°E",
+    "frequency": "11175 MHz • Yatay (H) • SR 30000 • FEC 3/4 (DVB-S2)",
+    "summary": "Türksat 42°E çanağının yanına aparatla (multifeed) takılan 2. LNB ile Azerbaycan spor yayınları kolayca alınabilir."
+  }
+]

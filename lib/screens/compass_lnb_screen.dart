@@ -7,7 +7,7 @@ import '../data/channel_database.dart';
 import '../models/satellite.dart';
 import '../services/satellite_math.dart';
 
-/// Uydu ustaları için Pusula (Azimuth), Çanak Yükseklik (Elevation) ve Görsel LNB Skew Ayar Ekranı.
+/// Sadeleştirilmiş, herkesin 2 saniyede anlayacağı Pusula & Saat Kadranlı LNB Ayar Ekranı.
 class CompassLnbScreen extends StatefulWidget {
   const CompassLnbScreen({
     super.key,
@@ -33,7 +33,7 @@ class CompassLnbScreen extends StatefulWidget {
 }
 
 class _CompassLnbScreenState extends State<CompassLnbScreen> {
-  double _headingDeg = 0.0;
+  final ValueNotifier<double> _headingNotifier = ValueNotifier(0.0);
   StreamSubscription<CompassEvent>? _compassSub;
 
   @override
@@ -44,9 +44,10 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
             defaultTargetPlatform == TargetPlatform.android);
     if (isMobile) {
       _compassSub = FlutterCompass.events?.listen((e) {
-        if (mounted && e.heading != null) {
-          setState(() => _headingDeg = e.heading!);
-        }
+        if (!mounted || e.heading == null) return;
+        final delta = SatelliteMath.shortestAngleDelta(_headingNotifier.value, e.heading!);
+        if (delta.abs() < 0.4) return;
+        _headingNotifier.value = (_headingNotifier.value + delta * 0.25 + 360) % 360;
       });
     }
   }
@@ -54,7 +55,34 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
   @override
   void dispose() {
     _compassSub?.cancel();
+    _headingNotifier.dispose();
     super.dispose();
+  }
+
+  /// LNB Skew açısını herkesin anladığı saat yönüne çevirir (0° = Saat 6:00).
+  String _clockPositionText(double skewDeg) {
+    // 30 derece = 1 saat; 6:00'dan itibaren (negatif = saat yönünün tersine -> 5:30/5:00, pozitif = saat yönünde -> 6:30/7:00)
+    // Çanağın karşısında durup LNB'ye bakarken: kablo aşağı (6 yönü) bakar.
+    // Negatif açı (saat yönünün tersine) -> kablo SAĞA (Saat 5:30 / 5:00) kayar.
+    // Pozitif açı (saat yönünde) -> kablo SOLA (Saat 6:30 / 7:00) kayar.
+    final totalMinutes = (360 + skewDeg * 2.0).round(); // 1° = 2 dakika
+    final hours = (totalMinutes ~/ 60) % 12;
+    final mins = totalMinutes % 60;
+    final displayHour = hours == 0 ? 12 : hours;
+    final minStr = mins.toString().padLeft(2, '0');
+    return 'Saat $displayHour:$minStr';
+  }
+
+  String _simpleLnbGuide(double skewDeg) {
+    final absDeg = skewDeg.abs().toStringAsFixed(0);
+    if (skewDeg.abs() < 1.5) {
+      return 'LNB kablosu tam aşağı (Saat 6:00) düz baksın.';
+    }
+    final clock = _clockPositionText(skewDeg);
+    if (skewDeg < 0) {
+      return 'Çanağın karşısında dur → LNB kablosunu SAĞA ($clock yönüne, $absDeg°) çevir.';
+    }
+    return 'Çanağın karşısında dur → LNB kablosunu SOLA ($clock yönüne, $absDeg°) çevir.';
   }
 
   @override
@@ -69,7 +97,7 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
       backgroundColor: const Color(0xFF0A101E),
       appBar: AppBar(
         backgroundColor: const Color(0xFF0F172A),
-        title: const Text('Pusula & LNB Skew Ayarı'),
+        title: const Text('Pusula & LNB Ayarı'),
         actions: [
           IconButton(
             tooltip: 'GPS Konumu Güncelle',
@@ -79,18 +107,17 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(14),
         children: [
-          // Konum & Uydu Seçici Kartı
+          // Konum & Uydu Seçici
           Container(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: const Color(0xFF131C31),
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: Colors.white12),
             ),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
@@ -98,35 +125,35 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        '${widget.locationLabel} (${widget.userLat.toStringAsFixed(2)}°N, ${widget.userLon.toStringAsFixed(2)}°E)',
-                        style: const TextStyle(color: Colors.white70, fontSize: 13),
+                        widget.locationLabel,
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13.5),
                       ),
                     ),
                     PopupMenuButton<CityPreset>(
-                      tooltip: 'Şehir Seç',
                       color: const Color(0xFF1E293B),
                       onSelected: widget.onSelectCity,
                       itemBuilder: (_) => ChannelDatabase.cities
                           .map((c) => PopupMenuItem(value: c, child: Text(c.name)))
                           .toList(),
                       child: const Chip(
+                        visualDensity: VisualDensity.compact,
                         label: Text('Şehir Seç', style: TextStyle(fontSize: 12)),
                         backgroundColor: Color(0xFF1E3A5F),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 DropdownButtonFormField<SatelliteInfo>(
                   value: widget.selectedSatellite,
                   dropdownColor: const Color(0xFF1E293B),
                   decoration: InputDecoration(
-                    labelText: 'Hedef Uydu',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    isDense: true,
+                    labelText: 'Ayarlanacak Uydu',
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   ),
                   items: ChannelDatabase.satellites
-                      .map((s) => DropdownMenuItem(value: s, child: Text('${s.shortName} — ${s.name}')))
+                      .map((s) => DropdownMenuItem(value: s, child: Text('${s.shortName} — ${s.region}', overflow: TextOverflow.ellipsis)))
                       .toList(),
                   onChanged: (s) {
                     if (s != null) widget.onSelectSatellite(s);
@@ -136,88 +163,89 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
             ),
           ),
 
-          const SizedBox(height: 18),
+          const SizedBox(height: 14),
 
-          // Görsel Uydu Pusulası
+          // 1. BASİT ÇANAK YÖNÜ & EĞİM KARTI
           Container(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: const Color(0xFF131C31),
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(16),
               border: Border.all(color: Colors.cyanAccent.withOpacity(0.25)),
             ),
             child: Column(
               children: [
                 const Text(
-                  'ÇANAK YÖNÜ (AZIMUTH PUSULASI)',
+                  '1. ÇANAK YÖNÜ VE EĞİMİ',
                   style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 13),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 SizedBox(
-                  width: 220,
-                  height: 220,
+                  width: 185,
+                  height: 185,
                   child: CustomPaint(
-                    painter: _CompassDialPainter(
-                      phoneHeadingDeg: _headingDeg,
+                    painter: _SimpleCompassPainter(
+                      headingNotifier: _headingNotifier,
                       targetAzimuthDeg: angles.azimuthDeg,
                     ),
                   ),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
-                    _AngleSummary('Azimuth (Yön)', '${angles.azimuthDeg.toStringAsFixed(1)}°', Colors.cyanAccent),
-                    _AngleSummary('Elevation (Eğim)', '${angles.elevationDeg.toStringAsFixed(1)}°', Colors.amberAccent),
-                    _AngleSummary('Mesafe', '${angles.distanceKm.toStringAsFixed(0)} km', Colors.white70),
+                    _BigValueBox('Çanak Yönü', '${angles.azimuthDeg.toStringAsFixed(1)}°', Colors.cyanAccent),
+                    const SizedBox(width: 10),
+                    _BigValueBox('Çanak Eğimi', '${angles.elevationDeg.toStringAsFixed(1)}°', Colors.amberAccent),
                   ],
                 ),
               ],
             ),
           ),
 
-          const SizedBox(height: 18),
+          const SizedBox(height: 14),
 
-          // Görsel LNB Skew Göstergesi (Ustaların en çok kullandığı araç)
+          // 2. SÜPER BASİT SAAT KADRANLI LNB DURUŞU
           Container(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: const Color(0xFF131C31),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: Colors.greenAccent.withOpacity(0.25)),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.greenAccent.withOpacity(0.3)),
             ),
-            child: Row(
+            child: Column(
               children: [
+                const Text(
+                  '2. LNB DURUŞU (ÇANAĞIN KARŞISINDAN BAKIŞ)',
+                  style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold, fontSize: 12.5),
+                ),
+                const SizedBox(height: 14),
                 SizedBox(
-                  width: 110,
-                  height: 110,
+                  width: 170,
+                  height: 170,
                   child: CustomPaint(
-                    painter: _LnbSkewPainter(skewDeg: angles.lnbSkewDeg),
+                    painter: _ClockLnbPainter(skewDeg: angles.lnbSkewDeg),
                   ),
                 ),
-                const SizedBox(width: 16),
-                Expanded(
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.green.withOpacity(0.14),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.greenAccent.withOpacity(0.45)),
+                  ),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'LNB SKEW (POLARİZASYON)',
-                        style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold, fontSize: 12.5),
-                      ),
-                      const SizedBox(height: 6),
                       Text(
-                        '${angles.lnbSkewDeg.toStringAsFixed(1)}°',
-                        style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800),
+                        '${_clockPositionText(angles.lnbSkewDeg)}  (${angles.lnbSkewDeg.toStringAsFixed(1)}°)',
+                        style: const TextStyle(color: Colors.amberAccent, fontSize: 18, fontWeight: FontWeight.w800),
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        angles.skewInstruction,
-                        style: const TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.w600, fontSize: 13.5),
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        'Not: Çanağın tam önünde durup LNB\'ye bakarak kablo çıkışını bu açıya çevir.',
-                        style: TextStyle(color: Colors.white54, fontSize: 11.5),
+                        _simpleLnbGuide(angles.lnbSkewDeg),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.35),
                       ),
                     ],
                   ),
@@ -231,60 +259,69 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
   }
 }
 
-class _AngleSummary extends StatelessWidget {
-  const _AngleSummary(this.label, this.value, this.color);
+class _BigValueBox extends StatelessWidget {
+  const _BigValueBox(this.label, this.val, this.color);
   final String label;
-  final String value;
+  final String val;
   final Color color;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Text(label, style: const TextStyle(color: Colors.white54, fontSize: 11.5)),
-        const SizedBox(height: 3),
-        Text(value, style: TextStyle(color: color, fontSize: 18, fontWeight: FontWeight.bold)),
-      ],
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: Colors.white.withOpacity(0.05),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          children: [
+            Text(label, style: const TextStyle(color: Colors.white60, fontSize: 12)),
+            const SizedBox(height: 2),
+            Text(val, style: TextStyle(color: color, fontSize: 22, fontWeight: FontWeight.w800)),
+          ],
+        ),
+      ),
     );
   }
 }
 
-class _CompassDialPainter extends CustomPainter {
-  _CompassDialPainter({
-    required this.phoneHeadingDeg,
+class _SimpleCompassPainter extends CustomPainter {
+  _SimpleCompassPainter({
+    required this.headingNotifier,
     required this.targetAzimuthDeg,
-  });
+  }) : super(repaint: headingNotifier);
 
-  final double phoneHeadingDeg;
+  final ValueNotifier<double> headingNotifier;
   final double targetAzimuthDeg;
 
   @override
   void paint(Canvas canvas, Size size) {
     final c = Offset(size.width / 2, size.height / 2);
-    final r = size.width * 0.45;
+    final r = size.width * 0.44;
 
-    final ringPaint = Paint()
-      ..color = Colors.white24
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2;
-    canvas.drawCircle(c, r, ringPaint);
+    canvas.drawCircle(c, r, Paint()..color = const Color(0xFF0A101E));
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()..color = Colors.white24..style = PaintingStyle.stroke..strokeWidth = 2,
+    );
 
     canvas.save();
     canvas.translate(c.dx, c.dy);
-    canvas.rotate(-phoneHeadingDeg * math.pi / 180.0);
+    canvas.rotate(-headingNotifier.value * math.pi / 180.0);
 
-    // K / D / G / B yön harfleri
     const labels = {'K': 0.0, 'D': 90.0, 'G': 180.0, 'B': 270.0};
     labels.forEach((txt, deg) {
       final rad = (deg - 90) * math.pi / 180.0;
-      final pos = Offset(math.cos(rad) * (r - 18), math.sin(rad) * (r - 18));
+      final pos = Offset(math.cos(rad) * (r - 16), math.sin(rad) * (r - 16));
       final tp = TextPainter(
         text: TextSpan(
           text: txt,
           style: TextStyle(
             color: txt == 'K' ? Colors.redAccent : Colors.white70,
             fontWeight: FontWeight.bold,
-            fontSize: 14,
+            fontSize: 13,
           ),
         ),
         textDirection: TextDirection.ltr,
@@ -292,77 +329,96 @@ class _CompassDialPainter extends CustomPainter {
       tp.paint(canvas, pos - Offset(tp.width / 2, tp.height / 2));
     });
 
-    // Hedef Uydu Yön Çizgisi
     final satRad = (targetAzimuthDeg - 90) * math.pi / 180.0;
     final satEnd = Offset(math.cos(satRad) * (r - 8), math.sin(satRad) * (r - 8));
-    final satPaint = Paint()
-      ..color = Colors.amberAccent
-      ..strokeWidth = 4
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(Offset.zero, satEnd, satPaint);
+    canvas.drawLine(
+      Offset.zero,
+      satEnd,
+      Paint()..color = Colors.amberAccent..strokeWidth = 4..strokeCap = StrokeCap.round,
+    );
     canvas.drawCircle(satEnd, 7, Paint()..color = Colors.amberAccent);
 
     canvas.restore();
-
-    // Merkez nokta
-    canvas.drawCircle(c, 6, Paint()..color = Colors.cyanAccent);
+    canvas.drawCircle(c, 5.5, Paint()..color = Colors.cyanAccent);
   }
 
   @override
-  bool shouldRepaint(covariant _CompassDialPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _SimpleCompassPainter oldDelegate) =>
+      oldDelegate.targetAzimuthDeg != targetAzimuthDeg;
 }
 
-class _LnbSkewPainter extends CustomPainter {
-  _LnbSkewPainter({required this.skewDeg});
+/// Saat kadranı (12, 5, 6, 7) üzerinde LNB'nin tam nasıl duracağını gösteren ultra-anlaşılır çizim.
+class _ClockLnbPainter extends CustomPainter {
+  _ClockLnbPainter({required this.skewDeg});
   final double skewDeg;
 
   @override
   void paint(Canvas canvas, Size size) {
     final c = Offset(size.width / 2, size.height / 2);
-    final r = size.width * 0.42;
+    final r = size.width * 0.44;
 
+    // Arka plan çanak dairesi
+    canvas.drawCircle(c, r, Paint()..color = const Color(0xFF0A101E));
     canvas.drawCircle(
       c,
       r,
-      Paint()
-        ..color = Colors.white12
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2,
+      Paint()..color = Colors.white24..style = PaintingStyle.stroke..strokeWidth = 2,
     );
 
-    // Dikey referans (0°)
+    // Saat işaretleri: 12 (üst), 6 (tam dik alt), 5 (sağ alt), 7 (sol alt)
+    _drawClockLabel(canvas, c, r - 14, -90, '12', Colors.white38);
+    _drawClockLabel(canvas, c, r - 14, 90, '6', Colors.white70);
+    _drawClockLabel(canvas, c, r - 14, 60, '5', Colors.amberAccent);
+    _drawClockLabel(canvas, c, r - 14, 120, '7', Colors.amberAccent);
+
+    // Kesikli dik 6:00 referans çizgisi
     canvas.drawLine(
-      Offset(c.dx, c.dy - r),
-      Offset(c.dx, c.dy + r),
-      Paint()
-        ..color = Colors.white24
-        ..strokeWidth = 1,
+      c,
+      Offset(c.dx, c.dy + r - 26),
+      Paint()..color = Colors.white24..strokeWidth = 1.5,
     );
 
-    // LNB gövdesi + dönmüş kablo çıkışı
+    // LNB Gövdesi + Alt Kablo Çıkışı (skewDeg kadar dönmüş)
     canvas.save();
     canvas.translate(c.dx, c.dy);
     canvas.rotate(skewDeg * math.pi / 180.0);
 
-    canvas.drawCircle(Offset.zero, 16, Paint()..color = const Color(0xFF334155));
-    canvas.drawCircle(
-      Offset.zero,
-      16,
-      Paint()
-        ..color = Colors.greenAccent
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.5,
+    // LNB alt bağlantı boynu & kablo
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(const Rect.fromLTWH(-7, 14, 14, 42), const Radius.circular(6)),
+      Paint()..color = Colors.amberAccent,
+    );
+    // F-konnektör ucu
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(const Rect.fromLTWH(-5, 52, 10, 12), const Radius.circular(3)),
+      Paint()..color = Colors.white70,
     );
 
-    // LNB alt kablo ucu (6 yönünden skewDeg kadar dönmüş)
-    final cablePaint = Paint()
-      ..color = Colors.amberAccent
-      ..strokeWidth = 7
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(const Offset(0, 16), Offset(0, r - 2), cablePaint);
+    // LNB Yuvarlak Kafa
+    canvas.drawCircle(Offset.zero, 22, Paint()..color = const Color(0xFF1E293B));
+    canvas.drawCircle(
+      Offset.zero,
+      22,
+      Paint()..color = Colors.greenAccent..style = PaintingStyle.stroke..strokeWidth = 3,
+    );
+    canvas.drawCircle(Offset.zero, 10, Paint()..color = Colors.white.withOpacity(0.85));
+
     canvas.restore();
   }
 
+  void _drawClockLabel(Canvas canvas, Offset c, double radius, double deg, String text, Color color) {
+    final rad = deg * math.pi / 180.0;
+    final pos = Offset(c.dx + math.cos(rad) * radius, c.dy + math.sin(rad) * radius);
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.bold),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, pos - Offset(tp.width / 2, tp.height / 2));
+  }
+
   @override
-  bool shouldRepaint(covariant _LnbSkewPainter oldDelegate) => oldDelegate.skewDeg != skewDeg;
+  bool shouldRepaint(covariant _ClockLnbPainter oldDelegate) => oldDelegate.skewDeg != skewDeg;
 }

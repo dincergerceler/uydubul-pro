@@ -28,3 +28,4 @@ flutter:
     - assets/icon/app_icon.png
     - assets/icon/intro_satellite.png
     - assets/data/channels_all.json
+    - assets/data/announcements.json
