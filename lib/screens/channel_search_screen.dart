@@ -244,6 +244,7 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: 'fab_add_channel',
         backgroundColor: const Color(0xFF0284C7),
         foregroundColor: Colors.white,
         onPressed: _openAddChannelDialog,

@@ -7,6 +7,7 @@ import 'screens/channel_search_screen.dart';
 import 'screens/compass_lnb_screen.dart';
 import 'screens/installer_tools_screen.dart';
 import 'screens/jobs_ledger_screen.dart';
+import 'screens/splash_intro_screen.dart';
 import 'services/frequency_sync_service.dart';
 
 void main() {
@@ -15,7 +16,9 @@ void main() {
 }
 
 class UyduBulProApp extends StatelessWidget {
-  const UyduBulProApp({super.key});
+  const UyduBulProApp({super.key, this.showIntro = true});
+
+  final bool showIntro;
 
   @override
   Widget build(BuildContext context) {
@@ -29,7 +32,9 @@ class UyduBulProApp extends StatelessWidget {
           brightness: Brightness.dark,
         ),
       ),
-      home: const MainHomeShell(),
+      home: showIntro
+          ? const SplashIntroScreen(nextScreen: MainHomeShell())
+          : const MainHomeShell(),
     );
   }
 }
