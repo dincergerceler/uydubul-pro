@@ -9,6 +9,7 @@ import 'package:sensors_plus/sensors_plus.dart';
 import '../data/channel_database.dart';
 import '../models/satellite.dart';
 import '../services/app_settings.dart';
+import '../services/satfinder_audio_service.dart';
 import '../services/satellite_math.dart';
 import '../services/sun_math.dart';
 import '../widgets/visual_guide_sheet.dart';
@@ -239,26 +240,28 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
 
     if (locked && !_wasLocked) {
       _wasLocked = true;
-      if (appSettings.hapticEnabled) HapticFeedback.heavyImpact();
+      SatfinderAudioService.instance.playLockConfirmed();
     } else if (!locked) {
       _wasLocked = false;
     }
 
-    if (_satfinderBeepEnabled && appSettings.beepEnabled && _targetAngles.isVisible && totalErr <= 30.0) {
-      final intervalMs = locked
-          ? 160
-          : (160 + ((totalErr - 3.5) / 26.5) * 600).round();
-      final now = DateTime.now();
-      if (now.difference(_lastBeepTime).inMilliseconds >= intervalMs) {
-        _lastBeepTime = now;
-        SystemSound.play(SystemSoundType.click);
-        if (appSettings.hapticEnabled) {
-          if (locked) {
-            HapticFeedback.mediumImpact();
-          } else {
-            HapticFeedback.selectionClick();
-          }
-        }
+    if (_satfinderBeepEnabled && _targetAngles.isVisible) {
+      if (_dishAlignMode) {
+        // Çanak Ayar Modunda eğim + yön birleşik gerçek Satfinder sesi!
+        final targetDishFace = (_targetAngles.elevationDeg - _dishOffsetDeg).clamp(0.0, 85.0);
+        final dishTiltErr = (targetDishFace - _liveDishPitchDeg).abs();
+        final combinedErr = math.min(totalErr, dishTiltErr * 2.2);
+        SatfinderAudioService.instance.playProximityTone(
+          errorDeg: combinedErr,
+          lockThresholdDeg: 1.5,
+          maxRangeDeg: 22.0,
+        );
+      } else {
+        SatfinderAudioService.instance.playProximityTone(
+          errorDeg: totalErr,
+          lockThresholdDeg: 3.5,
+          maxRangeDeg: 30.0,
+        );
       }
     }
 
