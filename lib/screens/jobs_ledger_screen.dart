@@ -495,10 +495,10 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
                   const SizedBox(height: 10),
                   TextField(
                     controller: addrCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Adres / Mahalle',
-                      prefixIcon: Icon(Icons.location_on_outlined),
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: appSettings.t('ledger_address'),
+                      prefixIcon: const Icon(Icons.location_on_outlined),
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -508,12 +508,12 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
                         child: TextField(
                           controller: priceCtrl,
                           keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Servis Bedeli (₺)',
+                          decoration: InputDecoration(
+                            labelText: appSettings.t('ledger_price'),
                             hintText: '1000',
-                            hintStyle: TextStyle(color: Colors.white30),
-                            prefixIcon: Icon(Icons.currency_lira),
-                            border: OutlineInputBorder(),
+                            hintStyle: const TextStyle(color: Colors.white30),
+                            prefixIcon: const Icon(Icons.payments_outlined),
+                            border: const OutlineInputBorder(),
                           ),
                         ),
                       ),
@@ -522,9 +522,9 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
                         child: DropdownButtonFormField<String>(
                           value: folder,
                           dropdownColor: const Color(0xFF1E293B),
-                          decoration: const InputDecoration(
-                            labelText: 'Klasör',
-                            border: OutlineInputBorder(),
+                          decoration: InputDecoration(
+                            labelText: appSettings.t('ledger_folder'),
+                            border: const OutlineInputBorder(),
                           ),
                           items: _folders
                               .map((f) => DropdownMenuItem(value: f, child: Text(f, overflow: TextOverflow.ellipsis)))
@@ -535,18 +535,17 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
                     ],
                   ),
                   const SizedBox(height: 10),
-                  // Geniş, çok satırlı iş notu alanı
                   TextField(
                     controller: noteCtrl,
                     keyboardType: TextInputType.multiline,
                     minLines: 4,
                     maxLines: 7,
-                    decoration: const InputDecoration(
-                      labelText: 'İş Notu',
+                    decoration: InputDecoration(
+                      labelText: appSettings.t('ledger_note'),
                       alignLabelWithHint: true,
-                      hintText: 'Yapılan işlemler, değişen parçalar, kablo metrajı, randevu notları...',
-                      hintStyle: TextStyle(color: Colors.white30, fontSize: 12.5),
-                      border: OutlineInputBorder(),
+                      hintText: appSettings.t('ledger_note_hint'),
+                      hintStyle: const TextStyle(color: Colors.white30, fontSize: 12.5),
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -554,7 +553,7 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
                     contentPadding: EdgeInsets.zero,
                     dense: true,
                     activeColor: Colors.greenAccent,
-                    title: const Text('İş Tamamlandı (✓)'),
+                    title: Text(appSettings.t('ledger_done')),
                     value: isCompleted,
                     onChanged: (v) => setDialogState(() => isCompleted = v),
                   ),
@@ -563,7 +562,7 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
                     dense: true,
                     activeColor: Colors.cyanAccent,
                     title: Text(
-                      isPaid ? 'Ödeme Alındı (₺)' : 'Ödeme Alınmadı (Bekliyor)',
+                      isPaid ? appSettings.t('ledger_paid') : appSettings.t('ledger_unpaid'),
                       style: TextStyle(color: isPaid ? Colors.greenAccent : Colors.orangeAccent),
                     ),
                     value: isPaid,
@@ -621,18 +620,21 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final visible = _visibleJobs;
-    final paidTotal = visible.where((j) => j.isPaid).fold<double>(0, (s, j) => s + j.priceTl);
-    final unpaidTotal = visible.where((j) => !j.isPaid).fold<double>(0, (s, j) => s + j.priceTl);
+    return ListenableBuilder(
+      listenable: appSettings,
+      builder: (context, _) {
+        final visible = _visibleJobs;
+        final paidTotal = visible.where((j) => j.isPaid).fold<double>(0, (s, j) => s + j.priceTl);
+        final unpaidTotal = visible.where((j) => !j.isPaid).fold<double>(0, (s, j) => s + j.priceTl);
 
-    return Scaffold(
-      backgroundColor: const Color(0xFF0A101E),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0F172A),
-        leading: _selectionMode
-            ? IconButton(icon: const Icon(Icons.close), onPressed: _exitSelectionMode)
-            : null,
-        title: Text(_selectionMode ? '${_selectedIds.length} Seçildi' : 'Usta İş & Müşteri Defteri'),
+        return Scaffold(
+          appBar: AppBar(
+            leading: _selectionMode
+                ? IconButton(icon: const Icon(Icons.close), onPressed: _exitSelectionMode)
+                : null,
+            title: Text(_selectionMode
+                ? '${_selectedIds.length} ${appSettings.t('ledger_selected')}'
+                : appSettings.t('ledger_title')),
         actions: _selectionMode
             ? [
                 IconButton(
@@ -697,18 +699,17 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
               foregroundColor: Colors.white,
               onPressed: () => _openJobFormDialog(),
               icon: const Icon(Icons.add),
-              label: const Text('Yeni İş Ekle'),
+              label: Text(appSettings.t('ledger_add_job')),
             ),
       body: Column(
         children: [
-          // Akıllı Arama Kutusu (İsim, not, adres, telefon veya son 4 hane)
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
             child: TextField(
               controller: _searchCtrl,
               onChanged: (v) => setState(() => _searchQuery = v),
               decoration: InputDecoration(
-                hintText: 'İsim, not veya tel son 4 hane ara (ör: 4567)...',
+                hintText: appSettings.t('ledger_search_hint'),
                 hintStyle: const TextStyle(fontSize: 13, color: Colors.white38),
                 prefixIcon: const Icon(Icons.search, color: Colors.cyanAccent, size: 20),
                 suffixIcon: _searchQuery.isNotEmpty
@@ -744,7 +745,7 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
                 ),
                 ActionChip(
                   avatar: const Icon(Icons.add, size: 16, color: Colors.amberAccent),
-                  label: const Text('Klasör', style: TextStyle(color: Colors.amberAccent, fontSize: 12)),
+                  label: Text(appSettings.t('ledger_folder'), style: const TextStyle(color: Colors.amberAccent, fontSize: 12)),
                   backgroundColor: const Color(0xFF131C31),
                   onPressed: _openCreateFolderDialog,
                 ),
@@ -752,7 +753,6 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
             ),
           ),
 
-          // Özet Finans Kartı (Kayıtlı İş / Alınan / Alınmayan Ödeme)
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
             child: Container(
@@ -764,24 +764,21 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
               ),
               child: Row(
                 children: [
-                  _SummaryCol('KAYIT', '${visible.length}', Colors.cyanAccent),
-                  _SummaryCol('ÖDENEN', '${paidTotal.toStringAsFixed(0)} ₺', Colors.greenAccent),
-                  _SummaryCol('ALACAK', '${unpaidTotal.toStringAsFixed(0)} ₺', Colors.orangeAccent),
+                  _SummaryCol(appSettings.t('ledger_total').toUpperCase(), '${visible.length}', Colors.cyanAccent),
+                  _SummaryCol(appSettings.t('ledger_paid').toUpperCase(), '${paidTotal.toStringAsFixed(0)}', Colors.greenAccent),
+                  _SummaryCol(appSettings.t('ledger_unpaid').toUpperCase(), '${unpaidTotal.toStringAsFixed(0)}', Colors.orangeAccent),
                 ],
               ),
             ),
           ),
 
-          // İş Listesi
           Expanded(
             child: visible.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(
-                        _selectedFolder == 'Tümü'
-                            ? 'Henüz müşteri kaydı yok.\nSağ alttan "+ Yeni İş Ekle" ile başla.'
-                            : '"$_selectedFolder" klasöründe henüz kayıt yok.\nKayıtları seçip bu klasöre taşıyabilirsin.',
+                        appSettings.t('ledger_empty'),
                         textAlign: TextAlign.center,
                         style: const TextStyle(color: Colors.white54, height: 1.5),
                       ),
@@ -976,6 +973,8 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
         ],
       ),
     );
+      },
+    );
   }
 
   Future<void> _confirmAndDeleteFolder(String folderName) async {
@@ -1024,14 +1023,17 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
   Widget _folderChip(String name, int count) {
     final selected = _selectedFolder == name;
     final canDelete = name != 'Tümü' && name != 'Genel';
+    final displayName = name == 'Tümü'
+        ? appSettings.t('ledger_all')
+        : (name == 'Genel' ? appSettings.t('ledger_general') : name);
     return Padding(
       padding: const EdgeInsets.only(right: 6),
       child: InputChip(
-        label: Text('$name ($count)', style: const TextStyle(fontSize: 12)),
+        label: Text('$displayName ($count)', style: const TextStyle(fontSize: 12)),
         selected: selected,
         selectedColor: const Color(0xFF0284C7),
         deleteIcon: canDelete ? const Icon(Icons.close, size: 15, color: Colors.white70) : null,
-        deleteButtonTooltipMessage: 'Klasörü Sil',
+        deleteButtonTooltipMessage: appSettings.t('delete'),
         onDeleted: canDelete ? () => _confirmAndDeleteFolder(name) : null,
         onSelected: (_) {
           setState(() {

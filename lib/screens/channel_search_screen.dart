@@ -107,7 +107,7 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
     Clipboard.setData(ClipboardData(text: ch.toShareText()));
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('${ch.channelName} (${ch.satelliteName}) frekansı kopyalandı!'),
+        content: Text('${ch.channelName} (${ch.satelliteName}) ${appSettings.t('freq_copied')}'),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 2),
       ),
@@ -125,8 +125,8 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
         backgroundColor: res.fromInternet ? Colors.green.shade700 : Colors.orange.shade800,
         content: Text(
           res.fromInternet
-              ? '✓ ${res.channels.length} kanal internetten canlı güncellendi! (${res.updatedAtText})'
-              : 'İnternet bağlantısı yok — çevrimdışı ${res.channels.length} kanal gösteriliyor.',
+              ? '✓ ${res.channels.length} ${appSettings.t('freq_synced')} (${res.updatedAtText})'
+              : appSettings.t('freq_sync_fail'),
         ),
       ),
     );
@@ -134,9 +134,12 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final results = _filteredChannels;
+    return ListenableBuilder(
+      listenable: appSettings,
+      builder: (context, _) {
+        final results = _filteredChannels;
 
-    return Scaffold(
+        return Scaffold(
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -182,7 +185,7 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
               controller: _searchCtrl,
               onChanged: (val) => setState(() => _query = val),
               decoration: InputDecoration(
-                hintText: 'Tüm uydularda kanal ara (ör: TV8, TRT, BBC, 11794)...',
+                hintText: appSettings.t('freq_search_hint'),
                 hintStyle: const TextStyle(fontSize: 13, color: Colors.white38),
                 prefixIcon: const Icon(Icons.search, color: Colors.cyanAccent),
                 suffixIcon: _query.isNotEmpty
@@ -223,7 +226,7 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
                         isExpanded: true,
                         style: const TextStyle(color: Colors.white, fontSize: 13),
                         items: [
-                          const DropdownMenuItem(value: 'all', child: Text('🌍 Tüm Uydular (Tümü)')),
+                          DropdownMenuItem(value: 'all', child: Text('🌍 ${appSettings.t('freq_all_sats')}')),
                           ...ChannelDatabase.satellites.map(
                             (s) => DropdownMenuItem(value: s.id, child: Text('🛰️ ${s.shortName}')),
                           ),
@@ -254,8 +257,8 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
           ),
           Expanded(
             child: results.isEmpty
-                ? const Center(
-                    child: Text('Aradığın kriterde kanal bulunamadı.', style: TextStyle(color: Colors.white54)),
+                ? Center(
+                    child: Text(appSettings.t('freq_empty'), style: const TextStyle(color: Colors.white54)),
                   )
                 : ListView.builder(
                     padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
@@ -355,6 +358,8 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
           ),
         ],
       ),
+    );
+      },
     );
   }
 }

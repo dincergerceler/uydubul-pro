@@ -64,39 +64,38 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
 
   /// LNB Skew açısını herkesin anladığı saat yönüne çevirir (0° = Saat 6:00).
   String _clockPositionText(double skewDeg) {
-    // 30 derece = 1 saat; 6:00'dan itibaren (negatif = saat yönünün tersine -> 5:30/5:00, pozitif = saat yönünde -> 6:30/7:00)
-    // Çanağın karşısında durup LNB'ye bakarken: kablo aşağı (6 yönü) bakar.
-    // Negatif açı (saat yönünün tersine) -> kablo SAĞA (Saat 5:30 / 5:00) kayar.
-    // Pozitif açı (saat yönünde) -> kablo SOLA (Saat 6:30 / 7:00) kayar.
-    final totalMinutes = (360 + skewDeg * 2.0).round(); // 1° = 2 dakika
+    final totalMinutes = (360 + skewDeg * 2.0).round();
     final hours = (totalMinutes ~/ 60) % 12;
     final mins = totalMinutes % 60;
     final displayHour = hours == 0 ? 12 : hours;
     final minStr = mins.toString().padLeft(2, '0');
-    return 'Saat $displayHour:$minStr';
+    return '${appSettings.t('compass_clock')} $displayHour:$minStr';
   }
 
   String _simpleLnbGuide(double skewDeg) {
     final absDeg = skewDeg.abs().toStringAsFixed(0);
     if (skewDeg.abs() < 1.5) {
-      return 'LNB kablosu tam aşağı (Saat 6:00) düz baksın.';
+      return appSettings.t('lnb_straight');
     }
     final clock = _clockPositionText(skewDeg);
     if (skewDeg < 0) {
-      return 'Çanağın karşısında dur → LNB kablosunu SAĞA ($clock yönüne, $absDeg°) çevir.';
+      return '${appSettings.t('lnb_turn_right')} ($clock, $absDeg°)';
     }
-    return 'Çanağın karşısında dur → LNB kablosunu SOLA ($clock yönüne, $absDeg°) çevir.';
+    return '${appSettings.t('lnb_turn_left')} ($clock, $absDeg°)';
   }
 
   @override
   Widget build(BuildContext context) {
-    final angles = SatelliteMath.calculateLookAngles(
-      userLatDeg: widget.userLat,
-      userLonDeg: widget.userLon,
-      satLonDeg: widget.selectedSatellite.longitudeDeg,
-    );
+    return ListenableBuilder(
+      listenable: appSettings,
+      builder: (context, _) {
+        final angles = SatelliteMath.calculateLookAngles(
+          userLatDeg: widget.userLat,
+          userLonDeg: widget.userLon,
+          satLonDeg: widget.selectedSatellite.longitudeDeg,
+        );
 
-    return Scaffold(
+        return Scaffold(
       appBar: AppBar(
         title: Text('${appSettings.t('tab_compass')} & LNB'),
         actions: [
@@ -148,10 +147,10 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
                       itemBuilder: (_) => ChannelDatabase.cities
                           .map((c) => PopupMenuItem(value: c, child: Text(c.name)))
                           .toList(),
-                      child: const Chip(
+                      child: Chip(
                         visualDensity: VisualDensity.compact,
-                        label: Text('Şehir Seç', style: TextStyle(fontSize: 12)),
-                        backgroundColor: Color(0xFF1E3A5F),
+                        label: Text(appSettings.t('city_select'), style: const TextStyle(fontSize: 12)),
+                        backgroundColor: const Color(0xFF1E3A5F),
                       ),
                     ),
                   ],
@@ -162,7 +161,7 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
                   dropdownColor: const Color(0xFF1E293B),
                   decoration: InputDecoration(
                     isDense: true,
-                    labelText: 'Ayarlanacak Uydu',
+                    labelText: appSettings.t('sat_select'),
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   ),
                   items: ChannelDatabase.satellites
@@ -188,9 +187,9 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
             ),
             child: Column(
               children: [
-                const Text(
-                  '1. ÇANAK YÖNÜ VE EĞİMİ',
-                  style: TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 13),
+                Text(
+                  '1. ${appSettings.t('compass_dir').toUpperCase()}',
+                  style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 13),
                 ),
                 const SizedBox(height: 12),
                 SizedBox(
@@ -206,9 +205,9 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    _BigValueBox('Çanak Yönü', '${angles.azimuthDeg.toStringAsFixed(1)}°', Colors.cyanAccent),
+                    _BigValueBox(appSettings.t('compass_dir'), '${angles.azimuthDeg.toStringAsFixed(1)}°', Colors.cyanAccent),
                     const SizedBox(width: 10),
-                    _BigValueBox('Çanak Eğimi', '${angles.elevationDeg.toStringAsFixed(1)}°', Colors.amberAccent),
+                    _BigValueBox(appSettings.t('compass_elev'), '${angles.elevationDeg.toStringAsFixed(1)}°', Colors.amberAccent),
                   ],
                 ),
               ],
@@ -217,7 +216,6 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
 
           const SizedBox(height: 14),
 
-          // 2. SÜPER BASİT SAAT KADRANLI LNB DURUŞU
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -227,9 +225,9 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
             ),
             child: Column(
               children: [
-                const Text(
-                  '2. LNB DURUŞU (ÇANAĞIN KARŞISINDAN BAKIŞ)',
-                  style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold, fontSize: 12.5),
+                Text(
+                  '2. ${appSettings.t('compass_skew').toUpperCase()}',
+                  style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold, fontSize: 12.5),
                 ),
                 const SizedBox(height: 14),
                 SizedBox(
@@ -268,6 +266,8 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
           ),
         ],
       ),
+    );
+      },
     );
   }
 }

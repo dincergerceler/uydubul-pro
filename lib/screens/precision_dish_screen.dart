@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sensors_plus/sensors_plus.dart';
+import '../data/channel_database.dart';
 import '../models/satellite.dart';
 import '../services/app_settings.dart';
 import '../services/satellite_math.dart';
@@ -11,62 +12,80 @@ import '../widgets/visual_guide_sheet.dart';
 import 'settings_screen.dart';
 
 /// Satfinder'sız Hassas Çanak Ayar Merkezi:
-/// 1) ÇANAĞA YASLA: Metalden etkilenmeyen ±0.2° Dijital Su Terazisi (Offset 22°/24°/0° destekli + bip/titreşim kilidi)
-/// 2) LNB'YE YASLA: Telefonu LNB'ye yaslayarak milimetrik LNB Skew kilidi
-/// 3) BİNA / AĞAÇ ENGEL TESTİ: Karşıdaki bina/ağaç uydu sinyalini keser mi? Canlı yan kesit çizimiyle anında hesaplar!
+/// - Sadece sekme aktifken (isActive == true) sensör dinler ve bip/titreşim verir (arka planda asla takılı kalmaz!).
+/// - Üstten doğrudan uydu değiştirilebilir (AR & Pusula ile anlık senkron).
+/// - 9 dilde %100 çevrilidir ve Koyu/Açık temalara uyumludur.
 class PrecisionDishScreen extends StatefulWidget {
   const PrecisionDishScreen({
     super.key,
     required this.userLat,
     required this.userLon,
     required this.selectedSatellite,
+    required this.onSelectSatellite,
+    required this.isActive,
   });
 
   final double userLat;
   final double userLon;
   final SatelliteInfo selectedSatellite;
+  final ValueChanged<SatelliteInfo> onSelectSatellite;
+  final bool isActive;
 
   @override
   State<PrecisionDishScreen> createState() => _PrecisionDishScreenState();
 }
 
 class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
-  int _mode = 0; // 0: Çanağa Yasla (Eğim), 1: LNB'ye Yasla (Skew), 2: Bina Engel Testi
-  double _dishOffsetDeg = appSettings.defaultDishOffsetDeg; // Ayarlardan varsayılan offset açısı
+  int _mode = 0; // 0: Dish Tilt, 1: LNB Level, 2: Obstacle Test
+  double _dishOffsetDeg = appSettings.defaultDishOffsetDeg;
   bool _beepEnabled = appSettings.beepEnabled;
 
-  // Canlı ivmeölçer açıları (metalden %0 etkilenir!)
-  double _livePitchDeg = 19.0; // Çanak eğimi
-  double _liveRollDeg = 0.0; // LNB skew eğimi
+  double _livePitchDeg = 19.0;
+  double _liveRollDeg = 0.0;
   StreamSubscription<AccelerometerEvent>? _accelSub;
   DateTime _lastBeep = DateTime.fromMillisecondsSinceEpoch(0);
   bool _wasLocked = false;
 
-  // Bina / Ağaç engel testi değerleri
   double _obstacleDistM = 15.0;
   double _obstacleHeightM = 10.0;
 
   @override
   void initState() {
     super.initState();
+    _syncSensorSubscription();
+  }
+
+  @override
+  void didUpdateWidget(covariant PrecisionDishScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isActive != widget.isActive) {
+      _syncSensorSubscription();
+    }
+  }
+
+  void _syncSensorSubscription() {
     final isMobile = !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.iOS ||
             defaultTargetPlatform == TargetPlatform.android);
-    if (isMobile) {
-      _accelSub = accelerometerEventStream(
+    if (!isMobile) return;
+
+    if (widget.isActive) {
+      _accelSub ??= accelerometerEventStream(
         samplingPeriod: const Duration(milliseconds: 50),
       ).listen(_onAccel);
+    } else {
+      _accelSub?.cancel();
+      _accelSub = null;
+      _wasLocked = false;
     }
   }
 
   void _onAccel(AccelerometerEvent e) {
-    if (!mounted) return;
+    if (!mounted || !widget.isActive) return;
     final norm = math.sqrt(e.x * e.x + e.y * e.y + e.z * e.z);
     if (norm < 0.1) return;
 
-    // Telefon sırtı/kenarı çanağa yaslandığında dikeyden eğim açısı (0° dik, 90° yatay)
     final pitch = math.atan2(e.z, e.y) * 180.0 / math.pi;
-    // Telefon alt kenarı LNB'ye yaslandığında sağa-sola yatıklık (LNB Skew)
     final roll = math.atan2(-e.x, e.y) * 180.0 / math.pi;
 
     setState(() {
@@ -78,7 +97,7 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
   }
 
   void _checkBeep() {
-    if (!_beepEnabled || _mode == 2) return;
+    if (!widget.isActive || !_beepEnabled || _mode == 2) return;
     final angles = SatelliteMath.calculateLookAngles(
       userLatDeg: widget.userLat,
       userLonDeg: widget.userLon,
@@ -122,75 +141,123 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final angles = SatelliteMath.calculateLookAngles(
-      userLatDeg: widget.userLat,
-      userLonDeg: widget.userLon,
-      satLonDeg: widget.selectedSatellite.longitudeDeg,
-    );
+    return ListenableBuilder(
+      listenable: appSettings,
+      builder: (context, _) {
+        final angles = SatelliteMath.calculateLookAngles(
+          userLatDeg: widget.userLat,
+          userLonDeg: widget.userLon,
+          satLonDeg: widget.selectedSatellite.longitudeDeg,
+        );
+        final theme = Theme.of(context);
+        final accent = theme.colorScheme.primary;
+        final isDark = theme.brightness == Brightness.dark;
+        final cardBg = isDark ? const Color(0xFF131C31) : Colors.white;
+        final borderCol = accent.withOpacity(isDark ? 0.22 : 0.25);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('${appSettings.t('tab_align')} • ${widget.selectedSatellite.shortName}'),
-        actions: [
-          if (_mode != 2)
-            IconButton(
-              tooltip: appSettings.t('beep_sound'),
-              icon: Icon(
-                _beepEnabled ? Icons.volume_up : Icons.volume_off,
-                color: _beepEnabled ? Colors.greenAccent : null,
+        return Scaffold(
+          appBar: AppBar(
+            title: Text('${appSettings.t('tab_align')} • ${widget.selectedSatellite.shortName}'),
+            actions: [
+              if (_mode != 2)
+                IconButton(
+                  tooltip: appSettings.t('beep_sound'),
+                  icon: Icon(
+                    _beepEnabled ? Icons.volume_up : Icons.volume_off,
+                    color: _beepEnabled ? Colors.greenAccent : null,
+                  ),
+                  onPressed: () {
+                    setState(() => _beepEnabled = !_beepEnabled);
+                    appSettings.setBeepEnabled(_beepEnabled);
+                  },
+                ),
+              IconButton(
+                tooltip: appSettings.t('guide_tooltip'),
+                icon: const Icon(Icons.help_outline),
+                onPressed: () => showVisualGuideSheet(
+                  context,
+                  initialPage: _mode == 0 ? 1 : (_mode == 1 ? 2 : 3),
+                ),
               ),
-              onPressed: () {
-                setState(() => _beepEnabled = !_beepEnabled);
-                appSettings.setBeepEnabled(_beepEnabled);
-              },
-            ),
-          IconButton(
-            tooltip: appSettings.t('guide_tooltip'),
-            icon: const Icon(Icons.help_outline),
-            onPressed: () => showVisualGuideSheet(
-              context,
-              initialPage: _mode == 0 ? 1 : (_mode == 1 ? 2 : 3),
-            ),
+              IconButton(
+                tooltip: appSettings.t('settings_tooltip'),
+                icon: const Icon(Icons.settings_outlined),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+                ),
+              ),
+            ],
           ),
-          IconButton(
-            tooltip: appSettings.t('settings_tooltip'),
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
-            ),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          // 3 Mod Seçici
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-            child: SegmentedButton<int>(
-              segments: [
-                ButtonSegment(value: 0, label: Text(appSettings.t('align_dish_back'), style: const TextStyle(fontSize: 12))),
-                ButtonSegment(value: 1, label: Text(appSettings.t('align_lnb'), style: const TextStyle(fontSize: 12))),
-                ButtonSegment(value: 2, label: Text(appSettings.t('align_obstacle'), style: const TextStyle(fontSize: 12))),
-              ],
-              selected: {_mode},
-              onSelectionChanged: (s) => setState(() => _mode = s.first),
-            ),
-          ),
+          body: Column(
+            children: [
+              // Uydu Seçici (AR ve Pusula ile tam senkron)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: cardBg,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: borderCol),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<SatelliteInfo>(
+                      value: widget.selectedSatellite,
+                      isExpanded: true,
+                      iconEnabledColor: accent,
+                      items: ChannelDatabase.satellites
+                          .map((s) => DropdownMenuItem(
+                                value: s,
+                                child: Text(
+                                  '${s.shortName} — ${s.region}',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                                ),
+                              ))
+                          .toList(),
+                      onChanged: (sat) {
+                        if (sat != null) widget.onSelectSatellite(sat);
+                      },
+                    ),
+                  ),
+                ),
+              ),
 
-          Expanded(
-            child: _mode == 0
-                ? _buildDishTiltMode(angles)
-                : _mode == 1
-                    ? _buildLnbTiltMode(angles)
-                    : _buildObstacleTestMode(angles),
+              // 3 Mod Seçici
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+                child: SegmentedButton<int>(
+                  segments: [
+                    ButtonSegment(value: 0, label: Text(appSettings.t('align_dish_back'), style: const TextStyle(fontSize: 12))),
+                    ButtonSegment(value: 1, label: Text(appSettings.t('align_lnb'), style: const TextStyle(fontSize: 12))),
+                    ButtonSegment(value: 2, label: Text(appSettings.t('align_obstacle'), style: const TextStyle(fontSize: 12))),
+                  ],
+                  selected: {_mode},
+                  onSelectionChanged: (s) => setState(() => _mode = s.first),
+                ),
+              ),
+
+              Expanded(
+                child: _mode == 0
+                    ? _buildDishTiltMode(angles, cardBg, borderCol, accent, isDark)
+                    : _mode == 1
+                        ? _buildLnbTiltMode(angles, cardBg, borderCol, accent, isDark)
+                        : _buildObstacleTestMode(angles, cardBg, borderCol, accent, isDark),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
-  /// MOD 1: ÇANAĞA YASLA — ±0.2° Dijital Eğim Terazisi
-  Widget _buildDishTiltMode(SatelliteLookAngles angles) {
+  Widget _buildDishTiltMode(
+    SatelliteLookAngles angles,
+    Color cardBg,
+    Color borderCol,
+    Color accent,
+    bool isDark,
+  ) {
     final targetDishFace = (angles.elevationDeg - _dishOffsetDeg).clamp(0.0, 85.0);
     final diff = targetDishFace - _livePitchDeg;
     final locked = diff.abs() <= 0.7;
@@ -198,25 +265,27 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        // Çanak Offset Tipi
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: const Color(0xFF131C31),
+            color: cardBg,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.white12),
+            border: Border.all(color: borderCol),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Çanak Tipi (Offset Açısı)', style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text(
+                appSettings.t('dish_type_title'),
+                style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.7)),
+              ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 children: [
-                  _offsetChip('Standart Offset (22°)', 22.0),
-                  _offsetChip('Büyük Offset (24°)', 24.0),
-                  _offsetChip('LNB Kolu (0°)', 0.0),
+                  _offsetChip(appSettings.t('offset_22'), 22.0),
+                  _offsetChip(appSettings.t('offset_24'), 24.0),
+                  _offsetChip(appSettings.t('offset_0'), 0.0),
                 ],
               ),
             ],
@@ -224,22 +293,22 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
         ),
         const SizedBox(height: 12),
 
-        // Canlı "Telefonu Nereye Yaslamalı?" Görsel Şeması
         DishPlacementDiagram(
           isLnbMode: false,
           dishOffsetDeg: _dishOffsetDeg,
         ),
         const SizedBox(height: 12),
 
-        // Dev Dijital Terazi Kartı
         AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: locked ? Colors.green.shade900.withOpacity(0.55) : const Color(0xFF131C31),
+            color: locked
+                ? (isDark ? Colors.green.shade900.withOpacity(0.55) : Colors.green.shade50)
+                : cardBg,
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
-              color: locked ? Colors.greenAccent : Colors.cyanAccent.withOpacity(0.35),
+              color: locked ? Colors.green : accent.withOpacity(0.45),
               width: locked ? 2.5 : 1.2,
             ),
           ),
@@ -247,13 +316,13 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
             children: [
               Text(
                 locked
-                    ? '✓ EĞİM TAM KİLİTLENDİ! Cıvataları sık'
+                    ? appSettings.t('tilt_locked')
                     : (diff > 0
-                        ? '↑ Çanağı ${diff.abs().toStringAsFixed(1)}° YUKARI kaldır'
-                        : '↓ Çanağı ${diff.abs().toStringAsFixed(1)}° AŞAĞI indir'),
+                        ? '${appSettings.t('tilt_raise')} (${diff.abs().toStringAsFixed(1)}°)'
+                        : '${appSettings.t('tilt_lower')} (${diff.abs().toStringAsFixed(1)}°)'),
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  color: locked ? Colors.greenAccent : Colors.amberAccent,
+                  color: locked ? (isDark ? Colors.greenAccent : Colors.green.shade800) : Colors.amber.shade700,
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
                 ),
@@ -264,20 +333,20 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
                 children: [
                   Column(
                     children: [
-                      const Text('HEDEF EĞİM', style: TextStyle(color: Colors.white54, fontSize: 11)),
+                      Text(appSettings.t('target_tilt'), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
                       Text(
                         '${targetDishFace.toStringAsFixed(1)}°',
-                        style: const TextStyle(color: Colors.cyanAccent, fontSize: 30, fontWeight: FontWeight.w900),
+                        style: TextStyle(color: accent, fontSize: 30, fontWeight: FontWeight.w900),
                       ),
                     ],
                   ),
                   Column(
                     children: [
-                      const Text('ANLIK ÖLÇÜM', style: TextStyle(color: Colors.white54, fontSize: 11)),
+                      Text(appSettings.t('live_measure'), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
                       Text(
                         '${_livePitchDeg.toStringAsFixed(1)}°',
                         style: TextStyle(
-                          color: locked ? Colors.greenAccent : Colors.white,
+                          color: locked ? (isDark ? Colors.greenAccent : Colors.green.shade700) : null,
                           fontSize: 30,
                           fontWeight: FontWeight.w900,
                         ),
@@ -287,19 +356,22 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
                 ],
               ),
               const SizedBox(height: 18),
-              // Yatay Dijital Su Terazisi Barı
               SizedBox(
                 height: 46,
                 width: double.infinity,
                 child: CustomPaint(
-                  painter: _BubbleLevelPainter(errorDeg: diff, maxRangeDeg: 15.0, locked: locked),
+                  painter: _BubbleLevelPainter(errorDeg: diff, maxRangeDeg: 20.0, locked: locked),
                 ),
               ),
               const SizedBox(height: 12),
               Text(
-                'Nasıl Kullanılır: Telefonun sırtını çanağın düz yüzüne (veya arka braketine) yasla. Metalden hiç etkilenmeden ±0.2° hassasiyetle eğimi verir!',
+                appSettings.t('tilt_how'),
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white60, fontSize: 12, height: 1.4),
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurface.withOpacity(0.68),
+                  fontSize: 12,
+                  height: 1.4,
+                ),
               ),
             ],
           ),
@@ -308,11 +380,16 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
     );
   }
 
-  /// MOD 2: LNB'YE YASLA — Canlı Dijital LNB Skew Terazisi
-  Widget _buildLnbTiltMode(SatelliteLookAngles angles) {
+  Widget _buildLnbTiltMode(
+    SatelliteLookAngles angles,
+    Color cardBg,
+    Color borderCol,
+    Color accent,
+    bool isDark,
+  ) {
     final targetSkew = angles.lnbSkewDeg;
     final diff = targetSkew - _liveRollDeg;
-    final locked = diff.abs() <= 0.9;
+    final locked = diff.abs() <= 1.0;
 
     return ListView(
       padding: const EdgeInsets.all(14),
@@ -326,10 +403,12 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
           duration: const Duration(milliseconds: 200),
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: locked ? Colors.green.shade900.withOpacity(0.55) : const Color(0xFF131C31),
+            color: locked
+                ? (isDark ? Colors.green.shade900.withOpacity(0.55) : Colors.green.shade50)
+                : cardBg,
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
-              color: locked ? Colors.greenAccent : Colors.amberAccent.withOpacity(0.35),
+              color: locked ? Colors.green : Colors.amber.withOpacity(0.5),
               width: locked ? 2.5 : 1.2,
             ),
           ),
@@ -337,13 +416,13 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
             children: [
               Text(
                 locked
-                    ? '✓ LNB AÇISI MÜKEMMEL! Kelepçeyi sık'
+                    ? appSettings.t('lnb_locked')
                     : (diff < 0
-                        ? '↺ LNB\'yi ${diff.abs().toStringAsFixed(1)}° SAAT YÖNÜNÜN TERSİNE çevir'
-                        : '↻ LNB\'yi ${diff.abs().toStringAsFixed(1)}° SAAT YÖNÜNDE çevir'),
+                        ? '${appSettings.t('lnb_ccw')} (${diff.abs().toStringAsFixed(1)}°)'
+                        : '${appSettings.t('lnb_cw')} (${diff.abs().toStringAsFixed(1)}°)'),
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  color: locked ? Colors.greenAccent : Colors.amberAccent,
+                  color: locked ? (isDark ? Colors.greenAccent : Colors.green.shade800) : Colors.amber.shade700,
                   fontSize: 15.5,
                   fontWeight: FontWeight.bold,
                 ),
@@ -354,20 +433,20 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
                 children: [
                   Column(
                     children: [
-                      const Text('HEDEF SKEW', style: TextStyle(color: Colors.white54, fontSize: 11)),
+                      Text(appSettings.t('target_skew'), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
                       Text(
                         '${targetSkew.toStringAsFixed(1)}°',
-                        style: const TextStyle(color: Colors.greenAccent, fontSize: 30, fontWeight: FontWeight.w900),
+                        style: TextStyle(color: accent, fontSize: 30, fontWeight: FontWeight.w900),
                       ),
                     ],
                   ),
                   Column(
                     children: [
-                      const Text('ANLIK AÇI', style: TextStyle(color: Colors.white54, fontSize: 11)),
+                      Text(appSettings.t('live_angle'), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
                       Text(
                         '${_liveRollDeg.toStringAsFixed(1)}°',
                         style: TextStyle(
-                          color: locked ? Colors.greenAccent : Colors.white,
+                          color: locked ? (isDark ? Colors.greenAccent : Colors.green.shade700) : null,
                           fontSize: 30,
                           fontWeight: FontWeight.w900,
                         ),
@@ -385,10 +464,14 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
                 ),
               ),
               const SizedBox(height: 12),
-              const Text(
-                'Nasıl Kullanılır: Telefonun alt kenarını LNB\'nin düz alt gövdesine yaslayıp LNB\'yi yavaşça döndür. Yeşil yandığında sinyal polarizasyonu tam oturmuştur!',
+              Text(
+                appSettings.t('lnb_how'),
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white60, fontSize: 12, height: 1.4),
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurface.withOpacity(0.68),
+                  fontSize: 12,
+                  height: 1.4,
+                ),
               ),
             ],
           ),
@@ -397,8 +480,13 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
     );
   }
 
-  /// MOD 3: BİNA / AĞAÇ ENGEL TESTİ — Kimsede Olmayan Usta Aracı!
-  Widget _buildObstacleTestMode(SatelliteLookAngles angles) {
+  Widget _buildObstacleTestMode(
+    SatelliteLookAngles angles,
+    Color cardBg,
+    Color borderCol,
+    Color accent,
+    bool isDark,
+  ) {
     final elRad = angles.elevationDeg * math.pi / 180.0;
     final rayHeightAtObstacle = _obstacleDistM * math.tan(elRad);
     final clearance = rayHeightAtObstacle - _obstacleHeightM;
@@ -407,19 +495,18 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        // Sonuç Kartı
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: (isClear ? Colors.green : Colors.redAccent).withOpacity(0.16),
+            color: (isClear ? Colors.green : Colors.redAccent).withOpacity(0.14),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: isClear ? Colors.greenAccent : Colors.redAccent, width: 1.6),
+            border: Border.all(color: isClear ? Colors.green : Colors.redAccent, width: 1.6),
           ),
           child: Row(
             children: [
               Icon(
                 isClear ? Icons.check_circle : Icons.block,
-                color: isClear ? Colors.greenAccent : Colors.redAccent,
+                color: isClear ? Colors.green : Colors.redAccent,
                 size: 36,
               ),
               const SizedBox(width: 12),
@@ -428,9 +515,9 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      isClear ? '✓ SİNYAL BİNANIN ÜSTÜNDEN GEÇER!' : '✕ ENGEL SİNYALİ KESİYOR!',
+                      isClear ? appSettings.t('obs_clear') : appSettings.t('obs_blocked'),
                       style: TextStyle(
-                        color: isClear ? Colors.greenAccent : Colors.redAccent,
+                        color: isClear ? (isDark ? Colors.greenAccent : Colors.green.shade800) : Colors.redAccent,
                         fontWeight: FontWeight.w800,
                         fontSize: 14.5,
                       ),
@@ -438,9 +525,9 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
                     const SizedBox(height: 4),
                     Text(
                       isClear
-                          ? 'Uydu sinyali engelin ${clearance.toStringAsFixed(1)} metre üstünden geçiyor. Bu noktaya çanak kurabilirsin.'
-                          : 'Bina sinyali ${clearance.abs().toStringAsFixed(1)} m kesiyor! Çanağı en az ${(clearance.abs() + 0.5).toStringAsFixed(1)} m yukarı al veya açık yana kaydır.',
-                      style: const TextStyle(color: Colors.white, fontSize: 12.5, height: 1.35),
+                          ? '${appSettings.t('obs_margin_ok')} (+${clearance.toStringAsFixed(1)} m)'
+                          : '${appSettings.t('obs_margin_bad')} (-${clearance.abs().toStringAsFixed(1)} m)',
+                      style: const TextStyle(fontSize: 12.5, height: 1.35),
                     ),
                   ],
                 ),
@@ -451,14 +538,13 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
 
         const SizedBox(height: 14),
 
-        // Canlı 2D Yan Kesit Diyagramı
         Container(
           height: 170,
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: const Color(0xFF131C31),
+            color: cardBg,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white12),
+            border: Border.all(color: borderCol),
           ),
           child: CustomPaint(
             painter: _ObstacleDiagramPainter(
@@ -466,26 +552,28 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
               obstacleHeightM: _obstacleHeightM,
               rayHeightM: rayHeightAtObstacle,
               isClear: isClear,
+              isDark: isDark,
+              accent: accent,
             ),
           ),
         ),
 
         const SizedBox(height: 14),
 
-        // Mesafe ve Yükseklik Kaydırıcıları
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: const Color(0xFF131C31),
+            color: cardBg,
             borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: borderCol),
           ),
           child: Column(
             children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Çanaktan Binaya / Ağaca Mesafe:', style: TextStyle(color: Colors.white70, fontSize: 13)),
-                  Text('${_obstacleDistM.toStringAsFixed(0)} m', style: const TextStyle(color: Colors.cyanAccent, fontWeight: FontWeight.bold, fontSize: 15)),
+                  Text(appSettings.t('obs_dist'), style: const TextStyle(fontSize: 13)),
+                  Text('${_obstacleDistM.toStringAsFixed(0)} m', style: TextStyle(color: accent, fontWeight: FontWeight.bold, fontSize: 15)),
                 ],
               ),
               Slider(
@@ -493,15 +581,14 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
                 min: 2,
                 max: 60,
                 divisions: 58,
-                activeColor: Colors.cyanAccent,
                 onChanged: (v) => setState(() => _obstacleDistM = v),
               ),
               const SizedBox(height: 6),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Engelin Çanaktan Yüksekliği:', style: TextStyle(color: Colors.white70, fontSize: 13)),
-                  Text('${_obstacleHeightM.toStringAsFixed(0)} m', style: const TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold, fontSize: 15)),
+                  Text(appSettings.t('obs_height'), style: const TextStyle(fontSize: 13)),
+                  Text('${_obstacleHeightM.toStringAsFixed(0)} m', style: TextStyle(color: Colors.amber.shade700, fontWeight: FontWeight.bold, fontSize: 15)),
                 ],
               ),
               Slider(
@@ -509,12 +596,12 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
                 min: 1,
                 max: 45,
                 divisions: 44,
-                activeColor: Colors.amberAccent,
+                activeColor: Colors.amber.shade700,
                 onChanged: (v) => setState(() => _obstacleHeightM = v),
               ),
-              const Text(
-                'İpucu: 1 apartman katı ortalama 3 metredir (ör. çanaktan 4 kat yüksek bina ≈ 12 m).',
-                style: TextStyle(color: Colors.white54, fontSize: 11.5),
+              Text(
+                appSettings.t('obs_floor_tip'),
+                style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6), fontSize: 11.5),
               ),
             ],
           ),
@@ -527,7 +614,6 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
     return ChoiceChip(
       label: Text(label, style: const TextStyle(fontSize: 11.5)),
       selected: _dishOffsetDeg == val,
-      selectedColor: const Color(0xFF0284C7),
       onSelected: (_) => setState(() => _dishOffsetDeg = val),
     );
   }
@@ -545,15 +631,16 @@ class _BubbleLevelPainter extends CustomPainter {
     canvas.drawRRect(rect, Paint()..color = const Color(0xFF070D19));
     canvas.drawRRect(
       rect,
-      Paint()..color = locked ? Colors.greenAccent : Colors.white24..style = PaintingStyle.stroke..strokeWidth = 2,
+      Paint()
+        ..color = locked ? Colors.greenAccent : Colors.white24
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
     );
 
     final cx = size.width * 0.5;
-    // Merkez hedef çizgileri
     canvas.drawLine(Offset(cx - 18, 4), Offset(cx - 18, size.height - 4), Paint()..color = Colors.white30..strokeWidth = 1.5);
     canvas.drawLine(Offset(cx + 18, 4), Offset(cx + 18, size.height - 4), Paint()..color = Colors.white30..strokeWidth = 1.5);
 
-    // Hareketli su terazisi baloncuğu
     final norm = (errorDeg / maxRangeDeg).clamp(-1.0, 1.0);
     final bx = cx + norm * (size.width * 0.42);
     canvas.drawCircle(
@@ -574,48 +661,45 @@ class _ObstacleDiagramPainter extends CustomPainter {
     required this.obstacleHeightM,
     required this.rayHeightM,
     required this.isClear,
+    required this.isDark,
+    required this.accent,
   });
 
   final double distM;
   final double obstacleHeightM;
   final double rayHeightM;
   final bool isClear;
+  final bool isDark;
+  final Color accent;
 
   @override
   void paint(Canvas canvas, Size size) {
     final groundY = size.height - 18.0;
     final dishX = 28.0;
     final buildingX = size.width * 0.68;
+    final lineCol = isDark ? Colors.white24 : Colors.black26;
 
-    // Zemin çizgisi
-    canvas.drawLine(Offset(8, groundY), Offset(size.width - 8, groundY), Paint()..color = Colors.white24..strokeWidth = 1.5);
+    canvas.drawLine(Offset(8, groundY), Offset(size.width - 8, groundY), Paint()..color = lineCol..strokeWidth = 1.5);
 
-    // Ölçek
     final maxH = math.max(obstacleHeightM, math.max(rayHeightM, 10.0)) * 1.15;
     final scaleY = (groundY - 18.0) / maxH;
 
-    // Bina
-    final bTopY = groundY - obstacleHeightM * scaleY;
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTRB(buildingX - 18, bTopY, buildingX + 26, groundY),
-        const Radius.circular(4),
-      ),
-      Paint()..color = const Color(0xFF334155),
-    );
+    final dishPos = Offset(dishX, groundY - 8);
+    canvas.drawCircle(dishPos, 8, Paint()..color = accent);
 
-    // Çanak noktası
-    canvas.drawCircle(Offset(dishX, groundY - 8), 7, Paint()..color = Colors.cyanAccent);
+    final bHeightPx = obstacleHeightM * scaleY;
+    final bRect = Rect.fromLTWH(buildingX - 18, groundY - bHeightPx, 36, bHeightPx);
+    canvas.drawRect(bRect, Paint()..color = isDark ? Colors.white12 : Colors.black12);
+    canvas.drawRect(bRect, Paint()..color = isDark ? Colors.white54 : Colors.black45..style = PaintingStyle.stroke..strokeWidth = 1.5);
 
-    // Uydu sinyal ışını
-    final rayYAtBuilding = groundY - rayHeightM * scaleY;
-    final rayEndX = size.width - 12.0;
-    final slope = (rayYAtBuilding - (groundY - 8)) / (buildingX - dishX);
-    final rayEndY = (groundY - 8) + slope * (rayEndX - dishX);
+    final rayYAtBuilding = groundY - (rayHeightM * scaleY).clamp(0.0, groundY - 10);
+    final endX = size.width - 14.0;
+    final slope = (rayYAtBuilding - dishPos.dy) / (buildingX - dishX);
+    final endY = (dishPos.dy + slope * (endX - dishX)).clamp(8.0, groundY);
 
     canvas.drawLine(
-      Offset(dishX, groundY - 8),
-      Offset(rayEndX, rayEndY.clamp(6.0, groundY)),
+      dishPos,
+      Offset(endX, endY),
       Paint()
         ..color = isClear ? Colors.greenAccent : Colors.redAccent
         ..strokeWidth = 3
@@ -624,5 +708,9 @@ class _ObstacleDiagramPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _ObstacleDiagramPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _ObstacleDiagramPainter oldDelegate) =>
+      oldDelegate.distM != distM ||
+      oldDelegate.obstacleHeightM != obstacleHeightM ||
+      oldDelegate.rayHeightM != rayHeightM ||
+      oldDelegate.isClear != isClear;
 }

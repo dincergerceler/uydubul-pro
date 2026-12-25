@@ -135,6 +135,7 @@ class _MainHomeShellState extends State<MainHomeShell> {
             locationLabel: _locationLabel,
             selectedSatellite: _selectedSatellite,
             onSelectSatellite: (s) => setState(() => _selectedSatellite = s),
+            isActive: _tabIndex == 0,
           ),
           CompassLnbScreen(
             userLat: _userLat,
@@ -154,6 +155,8 @@ class _MainHomeShellState extends State<MainHomeShell> {
             userLat: _userLat,
             userLon: _userLon,
             selectedSatellite: _selectedSatellite,
+            onSelectSatellite: (s) => setState(() => _selectedSatellite = s),
+            isActive: _tabIndex == 3,
           ),
           const JobsLedgerScreen(),
         ];

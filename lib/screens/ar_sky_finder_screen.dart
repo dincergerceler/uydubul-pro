@@ -38,6 +38,7 @@ class ArSkyFinderScreen extends StatefulWidget {
     required this.locationLabel,
     required this.selectedSatellite,
     required this.onSelectSatellite,
+    required this.isActive,
   });
 
   final double userLat;
@@ -45,6 +46,7 @@ class ArSkyFinderScreen extends StatefulWidget {
   final String locationLabel;
   final SatelliteInfo selectedSatellite;
   final ValueChanged<SatelliteInfo> onSelectSatellite;
+  final bool isActive;
 
   @override
   State<ArSkyFinderScreen> createState() => _ArSkyFinderScreenState();
@@ -55,6 +57,12 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
   bool _cameraReady = false;
   bool _simulatorMode = false;
   bool _satfinderBeepEnabled = true;
+
+  // AR içinde Canlı Çanak Ayar Modu (Yön + Eğim + LNB aynı ekranda!)
+  bool _dishAlignMode = false;
+  double _dishOffsetDeg = appSettings.defaultDishOffsetDeg;
+  double _liveDishPitchDeg = 19.0;
+  double _liveRollDeg = 0.0;
 
   // 60 FPS pürüzsüz AR çizimi için ayrı ValueNotifier (tüm ekranı rebuild etmez!)
   final ValueNotifier<_OrientationState> _orientation =
@@ -198,20 +206,28 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
     _accelSub = accelerometerEventStream(
       samplingPeriod: const Duration(milliseconds: 40),
     ).listen((event) {
-      if (_simulatorMode || !mounted) return;
+      if (_simulatorMode || !mounted || !widget.isActive) return;
       final gNorm = math.sqrt(event.x * event.x + event.y * event.y + event.z * event.z);
       if (gNorm < 0.1) return;
       final pitchRad = math.asin((-event.z / gNorm).clamp(-1.0, 1.0));
       final rawPitch = (pitchRad * 180.0 / math.pi).clamp(-20.0, 88.0);
       final cur = _orientation.value;
       final smoothed = cur.pitch * 0.80 + rawPitch * 0.20;
-      if ((smoothed - cur.pitch).abs() < 0.15) return;
-      _orientation.value = _OrientationState(cur.heading, smoothed);
+
+      // Canlı Çanak Ayar Modu için eğim (dish-back pitch) ve LNB roll açıları
+      final dishPitch = (math.atan2(event.z, event.y) * 180.0 / math.pi).clamp(-10.0, 90.0);
+      final roll = (math.atan2(-event.x, event.y) * 180.0 / math.pi).clamp(-60.0, 60.0);
+      _liveDishPitchDeg = _liveDishPitchDeg * 0.78 + dishPitch * 0.22;
+      _liveRollDeg = _liveRollDeg * 0.78 + roll * 0.22;
+
+      if ((smoothed - cur.pitch).abs() >= 0.15) {
+        _orientation.value = _OrientationState(cur.heading, smoothed);
+      }
     });
   }
 
   void _updateHudAndBeep() {
-    if (!mounted) return;
+    if (!mounted || !widget.isActive) return;
     final cur = _orientation.value;
     final dAz = SatelliteMath.shortestAngleDelta(cur.heading, _targetAngles.azimuthDeg);
     final dEl = _targetAngles.elevationDeg - cur.pitch;
@@ -223,12 +239,12 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
 
     if (locked && !_wasLocked) {
       _wasLocked = true;
-      HapticFeedback.heavyImpact();
+      if (appSettings.hapticEnabled) HapticFeedback.heavyImpact();
     } else if (!locked) {
       _wasLocked = false;
     }
 
-    if (_satfinderBeepEnabled && _targetAngles.isVisible && totalErr <= 30.0) {
+    if (_satfinderBeepEnabled && appSettings.beepEnabled && _targetAngles.isVisible && totalErr <= 30.0) {
       final intervalMs = locked
           ? 160
           : (160 + ((totalErr - 3.5) / 26.5) * 600).round();
@@ -236,16 +252,18 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
       if (now.difference(_lastBeepTime).inMilliseconds >= intervalMs) {
         _lastBeepTime = now;
         SystemSound.play(SystemSoundType.click);
-        if (locked) {
-          HapticFeedback.mediumImpact();
-        } else {
-          HapticFeedback.selectionClick();
+        if (appSettings.hapticEnabled) {
+          if (locked) {
+            HapticFeedback.mediumImpact();
+          } else {
+            HapticFeedback.selectionClick();
+          }
         }
       }
     }
 
-    // Sadece HUD değerleri anlamlı değiştiyse hafif setState yap
-    if ((pct - _hudSignalPercent).abs() >= 1 ||
+    if (_dishAlignMode ||
+        (pct - _hudSignalPercent).abs() >= 1 ||
         locked != _hudIsLocked ||
         (dAz - _hudDAz).abs() >= 1.0 ||
         (dEl - _hudDEl).abs() >= 1.0) {
@@ -265,9 +283,7 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
     );
     if (!_sunPos.isUp) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('☀️ Güneş şu an ufkun altında (gece). Güneş kalibrasyonu gündüz kullanılabilir.'),
-        ),
+        SnackBar(content: Text(appSettings.t('ar_sun_night'))),
       );
       return;
     }
@@ -276,18 +292,16 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF0F172A),
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.wb_sunny, color: Colors.amberAccent),
-            SizedBox(width: 8),
-            Text('Güneşle Pusula Sıfırlama'),
+            const Icon(Icons.wb_sunny, color: Colors.amberAccent),
+            const SizedBox(width: 8),
+            Expanded(child: Text(appSettings.t('ar_sun_title'))),
           ],
         ),
         content: Text(
-          'Metal çatı ve çanak pusulayı saptırabilir ama Güneş asla şaşmaz!\n\n'
-          '1) Ortadaki nişangahı gökyüzündeki GERÇEK GÜNEŞ\'in tam üzerine tut.\n'
-          '2) Aşağıdaki "Güneş Tam Ortada — Sıfırla" butonuna bas.\n\n'
-          'Güneş Konumu: Yön ${_sunPos.azimuthDeg.toStringAsFixed(1)}° • Eğim ${_sunPos.elevationDeg.toStringAsFixed(1)}°',
+          '${appSettings.t('ar_sun_body')}\n\n'
+          '${appSettings.t('ar_sun_pos')}: ${_sunPos.azimuthDeg.toStringAsFixed(1)}° • ${_sunPos.elevationDeg.toStringAsFixed(1)}°',
           style: const TextStyle(color: Colors.white70, height: 1.45),
         ),
         actions: [
@@ -300,9 +314,9 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                 });
                 Navigator.pop(ctx);
               },
-              child: const Text('Sıfırlamayı Kaldır', style: TextStyle(color: Colors.redAccent)),
+              child: Text(appSettings.t('ar_sun_remove'), style: const TextStyle(color: Colors.redAccent)),
             ),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Vazgeç')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(appSettings.t('cancel'))),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Colors.amber.shade700),
             onPressed: () {
@@ -313,16 +327,16 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                 _isSunCalibrated = true;
               });
               _orientation.value = _OrientationState(_sunPos.azimuthDeg, cur.pitch);
-              HapticFeedback.heavyImpact();
+              if (appSettings.hapticEnabled) HapticFeedback.heavyImpact();
               Navigator.pop(ctx);
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: Text('☀️ Pusula Güneşle kalibre edildi! (±0.5° hassasiyet aktif)'),
+                  content: Text(appSettings.t('ar_sun_done')),
                   backgroundColor: Colors.green.shade700,
                 ),
               );
             },
-            child: const Text('Güneş Tam Ortada — Sıfırla'),
+            child: Text(appSettings.t('ar_sun_apply')),
           ),
         ],
       ),
@@ -341,7 +355,17 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return ListenableBuilder(
+      listenable: appSettings,
+      builder: (context, _) {
+        final targetDishFace = (_targetAngles.elevationDeg - _dishOffsetDeg).clamp(0.0, 85.0);
+        final dishTiltDiff = targetDishFace - _liveDishPitchDeg;
+        final lnbDiff = _targetAngles.lnbSkewDeg - _liveRollDeg;
+        final dirOk = _hudDAz.abs() <= 3.5;
+        final tiltOk = dishTiltDiff.abs() <= 1.0;
+        final lnbOk = lnbDiff.abs() <= 1.5;
+
+        return Scaffold(
       backgroundColor: Colors.black,
       body: GestureDetector(
         onPanUpdate: _simulatorMode
@@ -472,27 +496,68 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    Center(
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                        decoration: BoxDecoration(
-                          color: _hudIsLocked
-                              ? Colors.green.shade600.withOpacity(0.92)
-                              : Colors.black.withOpacity(0.74),
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(
-                            color: _hudIsLocked ? Colors.greenAccent : Colors.amberAccent,
-                            width: 1.5,
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: _hudIsLocked
+                                ? Colors.green.shade600.withOpacity(0.92)
+                                : Colors.black.withOpacity(0.74),
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(
+                              color: _hudIsLocked ? Colors.greenAccent : Colors.amberAccent,
+                              width: 1.4,
+                            ),
+                          ),
+                          child: Text(
+                            _hudIsLocked
+                                ? '✓ ${widget.selectedSatellite.shortName} ${appSettings.t('ar_locked')}'
+                                : _buildDirectionHint(_hudDAz, _hudDEl),
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12.5),
                           ),
                         ),
-                        child: Text(
-                          _hudIsLocked
-                              ? '✓ ${widget.selectedSatellite.shortName} KİLİTLENDİ!'
-                              : _buildDirectionHint(_hudDAz, _hudDEl),
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                        const SizedBox(width: 8),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(24),
+                          onTap: () => setState(() => _dishAlignMode = !_dishAlignMode),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: _dishAlignMode
+                                  ? Theme.of(context).colorScheme.primary
+                                  : Colors.black.withOpacity(0.76),
+                              borderRadius: BorderRadius.circular(24),
+                              border: Border.all(
+                                color: Theme.of(context).colorScheme.primary,
+                                width: 1.4,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.settings_input_antenna,
+                                  size: 15,
+                                  color: _dishAlignMode ? Colors.black : Colors.white,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  appSettings.t('ar_dish_mode'),
+                                  style: TextStyle(
+                                    color: _dishAlignMode ? Colors.black : Colors.white,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   ],
                 ),
@@ -517,7 +582,9 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                     Row(
                       children: [
                         Text(
-                          'HİZALAMA',
+                          _dishAlignMode
+                              ? appSettings.t('ar_dish_hud_title')
+                              : appSettings.t('tab_align').toUpperCase(),
                           style: TextStyle(
                             color: _hudIsLocked ? Colors.greenAccent : Colors.white70,
                             fontSize: 11,
@@ -544,7 +611,7 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          '%$_hudSignalPercent',
+                          '$_hudSignalPercent%',
                           style: TextStyle(
                             color: _hudIsLocked ? Colors.greenAccent : Colors.amberAccent,
                             fontWeight: FontWeight.w800,
@@ -553,26 +620,111 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        _MetricTile(
-                          label: 'YÖN (AZIMUTH)',
-                          value: '${_targetAngles.azimuthDeg.toStringAsFixed(1)}°',
-                          color: Colors.cyanAccent,
-                        ),
-                        _MetricTile(
-                          label: 'EĞİM (EL)',
-                          value: '${_targetAngles.elevationDeg.toStringAsFixed(1)}°',
-                          color: Colors.amberAccent,
-                        ),
-                        _MetricTile(
-                          label: 'LNB SKEW',
-                          value: '${_targetAngles.lnbSkewDeg.toStringAsFixed(1)}°',
-                          color: Colors.greenAccent,
+                    if (_dishAlignMode) ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [22.0, 24.0, 0.0].map((deg) {
+                          final sel = _dishOffsetDeg == deg;
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => setState(() => _dishOffsetDeg = deg),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: sel ? Colors.cyanAccent.withOpacity(0.22) : Colors.white10,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: sel ? Colors.cyanAccent : Colors.white24,
+                                  ),
+                                ),
+                                child: Text(
+                                  deg == 0.0 ? '0° LNB' : '${deg.toInt()}° Offset',
+                                  style: TextStyle(
+                                    color: sel ? Colors.cyanAccent : Colors.white70,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          _LiveDishStepBadge(
+                            title: appSettings.t('ar_azimuth'),
+                            status: dirOk
+                                ? appSettings.t('ar_dir_ok')
+                                : (_hudDAz > 0
+                                    ? '${appSettings.t('ar_turn_right')} ${_hudDAz.abs().toStringAsFixed(0)}°'
+                                    : '${appSettings.t('ar_turn_left')} ${_hudDAz.abs().toStringAsFixed(0)}°'),
+                            ok: dirOk,
+                          ),
+                          const SizedBox(width: 6),
+                          _LiveDishStepBadge(
+                            title: '${appSettings.t('ar_elevation')} (${targetDishFace.toStringAsFixed(1)}°)',
+                            status: tiltOk
+                                ? appSettings.t('ar_tilt_ok')
+                                : (dishTiltDiff > 0
+                                    ? '↑ ${dishTiltDiff.abs().toStringAsFixed(1)}°'
+                                    : '↓ ${dishTiltDiff.abs().toStringAsFixed(1)}°'),
+                            ok: tiltOk,
+                          ),
+                          const SizedBox(width: 6),
+                          _LiveDishStepBadge(
+                            title: '${appSettings.t('ar_skew')} (${_targetAngles.lnbSkewDeg.toStringAsFixed(0)}°)',
+                            status: lnbOk
+                                ? appSettings.t('ar_lnb_ok')
+                                : (lnbDiff < 0
+                                    ? '↺ ${lnbDiff.abs().toStringAsFixed(1)}°'
+                                    : '↻ ${lnbDiff.abs().toStringAsFixed(1)}°'),
+                            ok: lnbOk,
+                          ),
+                        ],
+                      ),
+                      if (dirOk && tiltOk) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
+                          decoration: BoxDecoration(
+                            color: Colors.green.shade700.withOpacity(0.85),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            appSettings.t('ar_all_ok'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                          ),
                         ),
                       ],
-                    ),
+                    ] else ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          _MetricTile(
+                            label: appSettings.t('ar_azimuth').toUpperCase(),
+                            value: '${_targetAngles.azimuthDeg.toStringAsFixed(1)}°',
+                            color: Colors.cyanAccent,
+                          ),
+                          _MetricTile(
+                            label: appSettings.t('ar_elevation').toUpperCase(),
+                            value: '${_targetAngles.elevationDeg.toStringAsFixed(1)}°',
+                            color: Colors.amberAccent,
+                          ),
+                          _MetricTile(
+                            label: appSettings.t('ar_skew').toUpperCase(),
+                            value: '${_targetAngles.lnbSkewDeg.toStringAsFixed(1)}°',
+                            color: Colors.greenAccent,
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -581,16 +733,64 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
         ),
       ),
     );
+      },
+    );
   }
 
   String _buildDirectionHint(double dAz, double dEl) {
     final azPart = dAz.abs() <= 3.5
-        ? 'Yön Tamam'
-        : (dAz > 0 ? 'Sağa ${dAz.abs().toStringAsFixed(0)}° →' : '← Sola ${dAz.abs().toStringAsFixed(0)}°');
+        ? appSettings.t('ar_dir_ok')
+        : (dAz > 0
+            ? '${appSettings.t('ar_turn_right')} ${dAz.abs().toStringAsFixed(0)}° →'
+            : '← ${appSettings.t('ar_turn_left')} ${dAz.abs().toStringAsFixed(0)}°');
     final elPart = dEl.abs() <= 3.5
-        ? 'Eğim Tamam'
-        : (dEl > 0 ? '↑ Yukarı ${dEl.abs().toStringAsFixed(0)}°' : '↓ Aşağı ${dEl.abs().toStringAsFixed(0)}°');
-    return '$azPart  •  $elPart';
+        ? appSettings.t('ar_tilt_ok')
+        : (dEl > 0
+            ? '↑ ${appSettings.t('ar_tilt_up')} ${dEl.abs().toStringAsFixed(0)}°'
+            : '↓ ${appSettings.t('ar_tilt_down')} ${dEl.abs().toStringAsFixed(0)}°');
+    return '$azPart • $elPart';
+  }
+}
+
+class _LiveDishStepBadge extends StatelessWidget {
+  const _LiveDishStepBadge({required this.title, required this.status, required this.ok});
+  final String title;
+  final String status;
+  final bool ok;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+        decoration: BoxDecoration(
+          color: ok ? Colors.green.shade800.withOpacity(0.55) : Colors.white.withOpacity(0.07),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: ok ? Colors.greenAccent : Colors.white24),
+        ),
+        child: Column(
+          children: [
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white60, fontSize: 9.5, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              status,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: ok ? Colors.greenAccent : Colors.amberAccent,
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
