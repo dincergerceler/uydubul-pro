@@ -8,8 +8,11 @@ import 'package:flutter_compass/flutter_compass.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import '../data/channel_database.dart';
 import '../models/satellite.dart';
+import '../services/app_settings.dart';
 import '../services/satellite_math.dart';
 import '../services/sun_math.dart';
+import '../widgets/visual_guide_sheet.dart';
+import 'settings_screen.dart';
 
 class _PrecomputedSat {
   const _PrecomputedSat(this.info, this.angles);
@@ -445,6 +448,26 @@ class _ArSkyFinderScreenState extends State<ArSkyFinderScreen> {
                           tooltip: _simulatorMode ? 'Simülatör Açık' : 'Canlı Kamera',
                           icon: Icon(_simulatorMode ? Icons.touch_app : Icons.videocam, color: Colors.white, size: 20),
                           onPressed: () => setState(() => _simulatorMode = !_simulatorMode),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton.filled(
+                          style: IconButton.styleFrom(
+                            backgroundColor: Colors.black.withOpacity(0.65),
+                          ),
+                          tooltip: appSettings.t('guide_tooltip'),
+                          icon: const Icon(Icons.help_outline, color: Colors.white, size: 20),
+                          onPressed: () => showVisualGuideSheet(context, initialPage: 0),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton.filled(
+                          style: IconButton.styleFrom(
+                            backgroundColor: Colors.black.withOpacity(0.65),
+                          ),
+                          tooltip: appSettings.t('settings_tooltip'),
+                          icon: const Icon(Icons.settings_outlined, color: Colors.white, size: 20),
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+                          ),
                         ),
                       ],
                     ),

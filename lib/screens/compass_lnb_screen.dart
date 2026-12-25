@@ -5,7 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_compass/flutter_compass.dart';
 import '../data/channel_database.dart';
 import '../models/satellite.dart';
+import '../services/app_settings.dart';
 import '../services/satellite_math.dart';
+import '../widgets/visual_guide_sheet.dart';
+import 'settings_screen.dart';
 
 /// Sadeleştirilmiş, herkesin 2 saniyede anlayacağı Pusula & Saat Kadranlı LNB Ayar Ekranı.
 class CompassLnbScreen extends StatefulWidget {
@@ -94,15 +97,25 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
     );
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0A101E),
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0F172A),
-        title: const Text('Pusula & LNB Ayarı'),
+        title: Text('${appSettings.t('tab_compass')} & LNB'),
         actions: [
           IconButton(
-            tooltip: 'GPS Konumu Güncelle',
-            icon: const Icon(Icons.my_location, color: Colors.cyanAccent),
+            tooltip: 'GPS',
+            icon: Icon(Icons.my_location, color: Theme.of(context).colorScheme.primary),
             onPressed: widget.onRequestGps,
+          ),
+          IconButton(
+            tooltip: appSettings.t('guide_tooltip'),
+            icon: const Icon(Icons.help_outline),
+            onPressed: () => showVisualGuideSheet(context, initialPage: 2),
+          ),
+          IconButton(
+            tooltip: appSettings.t('settings_tooltip'),
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+            ),
           ),
         ],
       ),

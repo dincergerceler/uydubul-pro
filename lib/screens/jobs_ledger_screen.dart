@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../services/app_settings.dart';
+import 'settings_screen.dart';
 
 class ServiceJob {
   ServiceJob({
@@ -677,6 +679,13 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
                   tooltip: 'Yeni Klasör Aç',
                   icon: const Icon(Icons.create_new_folder_outlined, color: Colors.amberAccent),
                   onPressed: _openCreateFolderDialog,
+                ),
+                IconButton(
+                  tooltip: appSettings.t('settings_tooltip'),
+                  icon: const Icon(Icons.settings_outlined),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+                  ),
                 ),
               ],
       ),

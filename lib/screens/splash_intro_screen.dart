@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
+import '../services/app_settings.dart';
 
-/// Sade, şık, yazısız ve çerçevesiz açılış introsu.
-/// Büyük şeffaf PNG uydu logosu yumuşak nefes alan ışık halesiyle belirir ve akıcı geçişle uygulamaya girer.
+/// Sade, şık, çerçevesiz açılış introsu.
+/// Büyük şeffaf PNG uydu logosu ve global marka adı "SATALIGN PRO" akıcı animasyonla belirir.
 class SplashIntroScreen extends StatefulWidget {
   const SplashIntroScreen({super.key, required this.nextScreen});
 
@@ -84,19 +85,42 @@ class _SplashIntroScreenState extends State<SplashIntroScreen>
               opacity: _fade,
               child: ScaleTransition(
                 scale: _scale,
-                child: SizedBox(
-                  key: const Key('intro_satellite_logo'),
-                  width: 245,
-                  height: 245,
-                  child: Image.asset(
-                    'assets/icon/intro_satellite.png',
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, __, ___) => const Icon(
-                      Icons.satellite_alt,
-                      color: Colors.cyanAccent,
-                      size: 110,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      key: const Key('intro_satellite_logo'),
+                      width: 235,
+                      height: 235,
+                      child: Image.asset(
+                        'assets/icon/intro_satellite.png',
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => Icon(
+                          Icons.satellite_alt,
+                          color: appSettings.currentThemePreset.seedColor,
+                          size: 110,
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 18),
+                    Text(
+                      'SATALIGN PRO',
+                      key: const Key('intro_brand_title'),
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 5.5,
+                        shadows: [
+                          Shadow(
+                            color: appSettings.currentThemePreset.seedColor
+                                .withOpacity(0.55),
+                            blurRadius: 18,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),

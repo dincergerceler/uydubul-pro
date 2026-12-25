@@ -5,7 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import '../models/satellite.dart';
+import '../services/app_settings.dart';
 import '../services/satellite_math.dart';
+import '../widgets/visual_guide_sheet.dart';
+import 'settings_screen.dart';
 
 /// Satfinder'sız Hassas Çanak Ayar Merkezi:
 /// 1) ÇANAĞA YASLA: Metalden etkilenmeyen ±0.2° Dijital Su Terazisi (Offset 22°/24°/0° destekli + bip/titreşim kilidi)
@@ -29,8 +32,8 @@ class PrecisionDishScreen extends StatefulWidget {
 
 class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
   int _mode = 0; // 0: Çanağa Yasla (Eğim), 1: LNB'ye Yasla (Skew), 2: Bina Engel Testi
-  double _dishOffsetDeg = 22.0; // Standart 60/80/90cm offset çanak açısı
-  bool _beepEnabled = true;
+  double _dishOffsetDeg = appSettings.defaultDishOffsetDeg; // Ayarlardan varsayılan offset açısı
+  bool _beepEnabled = appSettings.beepEnabled;
 
   // Canlı ivmeölçer açıları (metalden %0 etkilenir!)
   double _livePitchDeg = 19.0; // Çanak eğimi
@@ -89,7 +92,7 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
 
     if (locked && !_wasLocked) {
       _wasLocked = true;
-      HapticFeedback.heavyImpact();
+      if (appSettings.hapticEnabled) HapticFeedback.heavyImpact();
     } else if (!locked) {
       _wasLocked = false;
     }
@@ -100,10 +103,12 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
       if (now.difference(_lastBeep).inMilliseconds >= intervalMs) {
         _lastBeep = now;
         SystemSound.play(SystemSoundType.click);
-        if (locked) {
-          HapticFeedback.mediumImpact();
-        } else {
-          HapticFeedback.selectionClick();
+        if (appSettings.hapticEnabled) {
+          if (locked) {
+            HapticFeedback.mediumImpact();
+          } else {
+            HapticFeedback.selectionClick();
+          }
         }
       }
     }
@@ -124,20 +129,36 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
     );
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0A101E),
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0F172A),
-        title: Text('Hassas Ayar • ${widget.selectedSatellite.shortName}'),
+        title: Text('${appSettings.t('tab_align')} • ${widget.selectedSatellite.shortName}'),
         actions: [
           if (_mode != 2)
             IconButton(
-              tooltip: 'Kilit Bip/Titreşim',
+              tooltip: appSettings.t('beep_sound'),
               icon: Icon(
                 _beepEnabled ? Icons.volume_up : Icons.volume_off,
-                color: _beepEnabled ? Colors.greenAccent : Colors.white54,
+                color: _beepEnabled ? Colors.greenAccent : null,
               ),
-              onPressed: () => setState(() => _beepEnabled = !_beepEnabled),
+              onPressed: () {
+                setState(() => _beepEnabled = !_beepEnabled);
+                appSettings.setBeepEnabled(_beepEnabled);
+              },
             ),
+          IconButton(
+            tooltip: appSettings.t('guide_tooltip'),
+            icon: const Icon(Icons.help_outline),
+            onPressed: () => showVisualGuideSheet(
+              context,
+              initialPage: _mode == 0 ? 1 : (_mode == 1 ? 2 : 3),
+            ),
+          ),
+          IconButton(
+            tooltip: appSettings.t('settings_tooltip'),
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+            ),
+          ),
         ],
       ),
       body: Column(
@@ -146,10 +167,10 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
             child: SegmentedButton<int>(
-              segments: const [
-                ButtonSegment(value: 0, label: Text('Çanağa Yasla', style: TextStyle(fontSize: 12))),
-                ButtonSegment(value: 1, label: Text('LNB Terazisi', style: TextStyle(fontSize: 12))),
-                ButtonSegment(value: 2, label: Text('Engel Testi', style: TextStyle(fontSize: 12))),
+              segments: [
+                ButtonSegment(value: 0, label: Text(appSettings.t('align_dish_back'), style: const TextStyle(fontSize: 12))),
+                ButtonSegment(value: 1, label: Text(appSettings.t('align_lnb'), style: const TextStyle(fontSize: 12))),
+                ButtonSegment(value: 2, label: Text(appSettings.t('align_obstacle'), style: const TextStyle(fontSize: 12))),
               ],
               selected: {_mode},
               onSelectionChanged: (s) => setState(() => _mode = s.first),
@@ -201,7 +222,14 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
+
+        // Canlı "Telefonu Nereye Yaslamalı?" Görsel Şeması
+        DishPlacementDiagram(
+          isLnbMode: false,
+          dishOffsetDeg: _dishOffsetDeg,
+        ),
+        const SizedBox(height: 12),
 
         // Dev Dijital Terazi Kartı
         AnimatedContainer(
@@ -289,6 +317,11 @@ class _PrecisionDishScreenState extends State<PrecisionDishScreen> {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        const DishPlacementDiagram(
+          isLnbMode: true,
+          dishOffsetDeg: 0.0,
+        ),
+        const SizedBox(height: 12),
         AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           padding: const EdgeInsets.all(18),

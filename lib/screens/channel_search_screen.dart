@@ -3,7 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../data/channel_database.dart';
 import '../models/satellite.dart';
+import '../services/app_settings.dart';
 import '../services/frequency_sync_service.dart';
+import '../widgets/visual_guide_sheet.dart';
+import 'settings_screen.dart';
 
 /// 8.800+ Kanallı, Logolu, 33 Uydulu Global Frekans Arama Ekranı.
 /// Sağ üstteki Yenile (↻) butonu internetten tüm uyduların en güncel frekanslarını anlık çeker ve telefona kaydeder.
@@ -134,30 +137,40 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
     final results = _filteredChannels;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0A101E),
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0F172A),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Frekans Ara (${results.length})', style: const TextStyle(fontSize: 17)),
+            Text('${appSettings.t('tab_freq')} (${results.length})', style: const TextStyle(fontSize: 17)),
             Text(
-              'Güncelleme: ${widget.lastUpdatedText}',
-              style: const TextStyle(fontSize: 11, color: Colors.white54),
+              widget.lastUpdatedText,
+              style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.6)),
             ),
           ],
         ),
         actions: [
           IconButton(
-            tooltip: 'Tüm Uyduların Frekanslarını Anlık Güncelle',
+            tooltip: 'Sync',
             icon: _isRefreshing
-                ? const SizedBox(
+                ? SizedBox(
                     width: 18,
                     height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.cyanAccent),
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Theme.of(context).colorScheme.primary),
                   )
-                : const Icon(Icons.sync, color: Colors.cyanAccent),
+                : Icon(Icons.sync, color: Theme.of(context).colorScheme.primary),
             onPressed: _isRefreshing ? null : _handleLiveRefresh,
+          ),
+          IconButton(
+            tooltip: appSettings.t('guide_tooltip'),
+            icon: const Icon(Icons.help_outline),
+            onPressed: () => showVisualGuideSheet(context, initialPage: 4),
+          ),
+          IconButton(
+            tooltip: appSettings.t('settings_tooltip'),
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+            ),
           ),
         ],
       ),
