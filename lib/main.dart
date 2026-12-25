@@ -147,6 +147,7 @@ class _MainHomeShellState extends State<MainHomeShell> {
             onSelectSatellite: (s) => setState(() => _selectedSatellite = s),
             onSelectCity: _onSelectCity,
             onRequestGps: _tryFetchGpsLocation,
+            isActive: _tabIndex == 1,
           ),
           ChannelSearchScreen(
             channels: _channels,

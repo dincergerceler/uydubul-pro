@@ -29,6 +29,7 @@ class AppSettingsController extends ChangeNotifier {
   static const _accentKey = 'satalign_accent_theme';
   static const _offsetKey = 'satalign_default_offset';
   static const _beepKey = 'satalign_beep_enabled';
+  static const _soundStyleKey = 'satalign_sound_style';
   static const _hapticKey = 'satalign_haptic_enabled';
 
   static const List<AppThemePreset> themePresets = [
@@ -85,6 +86,7 @@ class AppSettingsController extends ChangeNotifier {
   String _accentThemeId = 'cyan';
   double _defaultDishOffsetDeg = 22.0;
   bool _beepEnabled = true;
+  String _soundStyle = 'satfinder'; // 'satfinder' | 'classic'
   bool _hapticEnabled = true;
 
   String get languagePref => _languagePref;
@@ -92,6 +94,7 @@ class AppSettingsController extends ChangeNotifier {
   String get accentThemeId => _accentThemeId;
   double get defaultDishOffsetDeg => _defaultDishOffsetDeg;
   bool get beepEnabled => _beepEnabled;
+  String get soundStyle => _soundStyle;
   bool get hapticEnabled => _hapticEnabled;
 
   AppThemePreset get currentThemePreset => themePresets.firstWhere(
@@ -175,6 +178,7 @@ class AppSettingsController extends ChangeNotifier {
       _accentThemeId = prefs.getString(_accentKey) ?? 'cyan';
       _defaultDishOffsetDeg = prefs.getDouble(_offsetKey) ?? 22.0;
       _beepEnabled = prefs.getBool(_beepKey) ?? true;
+      _soundStyle = prefs.getString(_soundStyleKey) ?? 'satfinder';
       _hapticEnabled = prefs.getBool(_hapticKey) ?? true;
       notifyListeners();
     } catch (_) {}
@@ -227,6 +231,15 @@ class AppSettingsController extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_beepKey, v);
+    } catch (_) {}
+  }
+
+  Future<void> setSoundStyle(String style) async {
+    _soundStyle = style;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_soundStyleKey, style);
     } catch (_) {}
   }
 

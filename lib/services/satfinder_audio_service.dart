@@ -121,22 +121,25 @@ class SatfinderAudioService {
     if (now.difference(_lastPlay).inMilliseconds < intervalMs) return;
     _lastPlay = now;
 
-    if (!_ready && !_initializing) {
-      init();
-    }
-
-    if (_ready) {
-      if (locked) {
-        _playFile(_lockPlayer, _lockPath);
-      } else if (ratio < 0.25) {
-        _playFile(_nearPlayer, _nearPath);
-      } else if (ratio < 0.6) {
-        _playFile(_midPlayer, _midPath);
-      } else {
-        _playFile(_farPlayer, _farPath);
-      }
-    } else {
+    if (appSettings.soundStyle == 'classic') {
       SystemSound.play(SystemSoundType.click);
+    } else {
+      if (!_ready && !_initializing) {
+        init();
+      }
+      if (_ready) {
+        if (locked) {
+          _playFile(_lockPlayer, _lockPath);
+        } else if (ratio < 0.25) {
+          _playFile(_nearPlayer, _nearPath);
+        } else if (ratio < 0.6) {
+          _playFile(_midPlayer, _midPath);
+        } else {
+          _playFile(_farPlayer, _farPath);
+        }
+      } else {
+        SystemSound.play(SystemSoundType.click);
+      }
     }
 
     if (appSettings.hapticEnabled) {
@@ -154,6 +157,10 @@ class SatfinderAudioService {
       HapticFeedback.heavyImpact();
     }
     if (!appSettings.beepEnabled) return;
+    if (appSettings.soundStyle == 'classic') {
+      SystemSound.play(SystemSoundType.click);
+      return;
+    }
     if (!_ready && !_initializing) {
       init().then((_) {
         if (_ready) _playFile(_lockPlayer, _lockPath);

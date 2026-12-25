@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../l10n/app_strings.dart';
 import '../services/app_settings.dart';
+import '../services/satfinder_audio_service.dart';
 import '../widgets/visual_guide_sheet.dart';
 
 /// SatAlign Pro Global Ayarlar Ekranı:
@@ -204,8 +205,34 @@ class SettingsScreen extends StatelessWidget {
                         style: const TextStyle(fontSize: 12),
                       ),
                       value: appSettings.beepEnabled,
-                      onChanged: (v) => appSettings.setBeepEnabled(v),
+                      onChanged: (v) {
+                        appSettings.setBeepEnabled(v);
+                        if (v) SatfinderAudioService.instance.playLockConfirmed();
+                      },
                     ),
+                    if (appSettings.beepEnabled)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        child: SegmentedButton<String>(
+                          segments: [
+                            ButtonSegment(
+                              value: 'satfinder',
+                              icon: const Icon(Icons.graphic_eq, size: 16),
+                              label: Text(appSettings.t('sound_satfinder'), style: const TextStyle(fontSize: 12)),
+                            ),
+                            ButtonSegment(
+                              value: 'classic',
+                              icon: const Icon(Icons.touch_app, size: 16),
+                              label: Text(appSettings.t('sound_classic'), style: const TextStyle(fontSize: 12)),
+                            ),
+                          ],
+                          selected: {appSettings.soundStyle},
+                          onSelectionChanged: (s) async {
+                            await appSettings.setSoundStyle(s.first);
+                            SatfinderAudioService.instance.playLockConfirmed();
+                          },
+                        ),
+                      ),
                     const Divider(height: 1),
                     SwitchListTile(
                       secondary: Icon(Icons.vibration, color: accent),
@@ -249,7 +276,7 @@ class SettingsScreen extends StatelessWidget {
                     ListTile(
                       leading: Icon(Icons.satellite_alt, color: accent),
                       title: Text(appSettings.t('about_app')),
-                      subtitle: const Text('v1.2.0 • Global Edition'),
+                      subtitle: const Text('Developed by DARG Studio • v1.2.0'),
                     ),
                   ],
                 ),

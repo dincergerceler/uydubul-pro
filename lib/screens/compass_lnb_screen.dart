@@ -6,11 +6,13 @@ import 'package:flutter_compass/flutter_compass.dart';
 import '../data/channel_database.dart';
 import '../models/satellite.dart';
 import '../services/app_settings.dart';
+import '../services/satfinder_audio_service.dart';
 import '../services/satellite_math.dart';
 import '../widgets/visual_guide_sheet.dart';
 import 'settings_screen.dart';
 
 /// Sadeleştirilmiş, herkesin 2 saniyede anlayacağı Pusula & Saat Kadranlı LNB Ayar Ekranı.
+/// Seçilen uydunun yönüne (Azimut) gelindiğinde canlı yeşil kilit uyarısı + Satfinder sesi ve titreşimi verir!
 class CompassLnbScreen extends StatefulWidget {
   const CompassLnbScreen({
     super.key,
@@ -21,6 +23,7 @@ class CompassLnbScreen extends StatefulWidget {
     required this.onSelectSatellite,
     required this.onSelectCity,
     required this.onRequestGps,
+    required this.isActive,
   });
 
   final double userLat;
@@ -30,6 +33,7 @@ class CompassLnbScreen extends StatefulWidget {
   final ValueChanged<SatelliteInfo> onSelectSatellite;
   final ValueChanged<CityPreset> onSelectCity;
   final VoidCallback onRequestGps;
+  final bool isActive;
 
   @override
   State<CompassLnbScreen> createState() => _CompassLnbScreenState();
@@ -38,6 +42,7 @@ class CompassLnbScreen extends StatefulWidget {
 class _CompassLnbScreenState extends State<CompassLnbScreen> {
   final ValueNotifier<double> _headingNotifier = ValueNotifier(0.0);
   StreamSubscription<CompassEvent>? _compassSub;
+  bool _wasDirectionLocked = false;
 
   @override
   void initState() {
@@ -47,10 +52,35 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
             defaultTargetPlatform == TargetPlatform.android);
     if (isMobile) {
       _compassSub = FlutterCompass.events?.listen((e) {
-        if (!mounted || e.heading == null) return;
+        if (!mounted || !widget.isActive || e.heading == null) return;
         final delta = SatelliteMath.shortestAngleDelta(_headingNotifier.value, e.heading!);
         if (delta.abs() < 0.4) return;
-        _headingNotifier.value = (_headingNotifier.value + delta * 0.25 + 360) % 360;
+        final nextHeading = (_headingNotifier.value + delta * 0.25 + 360) % 360;
+        _headingNotifier.value = nextHeading;
+
+        // Seçili uydu yönüne yaklaşınca ses + tam yönüne gelince kilit uyarısı!
+        final targetAz = SatelliteMath.calculateLookAngles(
+          userLatDeg: widget.userLat,
+          userLonDeg: widget.userLon,
+          satLonDeg: widget.selectedSatellite.longitudeDeg,
+        ).azimuthDeg;
+        final azErr = SatelliteMath.shortestAngleDelta(nextHeading, targetAz).abs();
+        final locked = azErr <= 3.5;
+
+        if (locked && !_wasDirectionLocked) {
+          _wasDirectionLocked = true;
+          SatfinderAudioService.instance.playLockConfirmed();
+        } else if (!locked) {
+          _wasDirectionLocked = false;
+        }
+
+        if (azErr <= 30.0) {
+          SatfinderAudioService.instance.playProximityTone(
+            errorDeg: azErr,
+            lockThresholdDeg: 3.5,
+            maxRangeDeg: 30.0,
+          );
+        }
       });
     }
   }
@@ -201,6 +231,43 @@ class _CompassLnbScreenState extends State<CompassLnbScreen> {
                       targetAzimuthDeg: angles.azimuthDeg,
                     ),
                   ),
+                ),
+                const SizedBox(height: 10),
+                // Canlı Yön Kilidi Uyarı Bandı
+                ValueListenableBuilder<double>(
+                  valueListenable: _headingNotifier,
+                  builder: (_, heading, __) {
+                    final diff = SatelliteMath.shortestAngleDelta(heading, angles.azimuthDeg);
+                    final locked = diff.abs() <= 3.5;
+                    return AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: locked
+                            ? Colors.green.shade700.withOpacity(0.85)
+                            : Colors.amber.withOpacity(0.14),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: locked ? Colors.greenAccent : Colors.amberAccent.withOpacity(0.55),
+                          width: locked ? 1.8 : 1.0,
+                        ),
+                      ),
+                      child: Text(
+                        locked
+                            ? '${appSettings.t('compass_turn_ok')} (${widget.selectedSatellite.shortName})'
+                            : (diff > 0
+                                ? '${appSettings.t('ar_turn_right')} ${diff.abs().toStringAsFixed(0)}° →'
+                                : '← ${appSettings.t('ar_turn_left')} ${diff.abs().toStringAsFixed(0)}°'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: locked ? Colors.white : Colors.amberAccent,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 12),
                 Row(

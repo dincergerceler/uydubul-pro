@@ -120,6 +120,16 @@ class _SplashIntroScreenState extends State<SplashIntroScreen>
                         ],
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'by DARG Studio',
+                      style: TextStyle(
+                        color: Colors.white.withOpacity(0.55),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 2.2,
+                      ),
+                    ),
                   ],
                 ),
               ),

@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>UyduBul Pro</string>
+	<string>SatAlign Pro</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Gökyüzündeki uyduların konumunu canlı kamera üzerinde göstermek için kamera izni gereklidir.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
@@ -21,7 +21,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>uydubul_pro</string>
+	<string>SatAlign Pro</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
