@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uydubul_pro/main.dart';
 
@@ -13,14 +14,13 @@ void main() {
     expect(find.text('Defter'), findsOneWidget);
   });
 
-  testWidgets('Açılış introsu UYDUBUL PRO başlığını gösterir', (WidgetTester tester) async {
+  testWidgets('Sade yazısız açılış introsu çerçevesiz uydu logosunu gösterir', (WidgetTester tester) async {
     await tester.pumpWidget(const UyduBulProApp(showIntro: true));
     await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.text('UYDUBUL PRO'), findsOneWidget);
+    expect(find.byKey(const Key('intro_satellite_logo')), findsOneWidget);
 
-    // Timer'ı temizle
-    await tester.pump(const Duration(milliseconds: 2600));
+    await tester.pump(const Duration(milliseconds: 2000));
     await tester.pump(const Duration(milliseconds: 600));
   });
 }

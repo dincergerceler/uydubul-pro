@@ -86,8 +86,17 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
   List<String> _folders = ['Genel'];
   String _selectedFolder = 'Tümü';
 
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _searchQuery = '';
+
   bool _selectionMode = false;
   final Set<String> _selectedIds = {};
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -135,9 +144,74 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
     } catch (_) {}
   }
 
+  static String _digitsOnly(String s) => s.replaceAll(RegExp(r'[^0-9]'), '');
+
   List<ServiceJob> get _visibleJobs {
-    if (_selectedFolder == 'Tümü') return _jobs;
-    return _jobs.where((j) => j.folder == _selectedFolder).toList();
+    final rawQ = _searchQuery.trim().toLowerCase();
+    final digitQ = _digitsOnly(rawQ);
+
+    // Arama yapılıyorsa tüm klasörlerde ara ki taşınmış müşteri bile anında bulunsun!
+    final base = rawQ.isNotEmpty || _selectedFolder == 'Tümü'
+        ? _jobs
+        : _jobs.where((j) => j.folder == _selectedFolder);
+
+    if (rawQ.isEmpty) return base.toList();
+
+    return base.where((j) {
+      if (j.customerName.toLowerCase().contains(rawQ)) return true;
+      if (j.note.toLowerCase().contains(rawQ)) return true;
+      if (j.address.toLowerCase().contains(rawQ)) return true;
+      if (j.folder.toLowerCase().contains(rawQ)) return true;
+      if (j.dateStr.toLowerCase().contains(rawQ)) return true;
+      if (j.phone.toLowerCase().contains(rawQ)) return true;
+      // Telefon numarasının son 4 hanesi veya boşluksuz rakam eşleşmesi
+      if (digitQ.isNotEmpty) {
+        final phoneDigits = _digitsOnly(j.phone);
+        if (phoneDigits.contains(digitQ)) return true;
+      }
+      return false;
+    }).toList();
+  }
+
+  void _copyBulkForWhatsApp(List<ServiceJob> jobsToCopy, String title) {
+    if (jobsToCopy.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Kopyalanacak kayıt bulunamadı.')),
+      );
+      return;
+    }
+
+    final paidSum = jobsToCopy.where((j) => j.isPaid).fold<double>(0, (s, j) => s + j.priceTl);
+    final unpaidSum = jobsToCopy.where((j) => !j.isPaid).fold<double>(0, (s, j) => s + j.priceTl);
+
+    final buf = StringBuffer();
+    buf.writeln('📁 $title (${jobsToCopy.length} Kayıt)');
+    buf.writeln('━━━━━━━━━━━━━━━━━━━━');
+
+    for (int i = 0; i < jobsToCopy.length; i++) {
+      final j = jobsToCopy[i];
+      buf.writeln('${i + 1}) ${j.customerName}${j.phone.isNotEmpty ? '  |  ${j.phone}' : ''}');
+      if (j.address.isNotEmpty) buf.writeln('   📍 ${j.address}');
+      buf.writeln(
+        '   📅 ${j.dateStr}  •  💰 ${j.priceTl.toStringAsFixed(0)} TL (${j.isPaid ? 'Ödendi ✓' : 'Ödenmedi !'})  •  ${j.isCompleted ? 'Bitti ✓' : 'Devam'}',
+      );
+      if (j.note.isNotEmpty) buf.writeln('   📝 ${j.note}');
+      if (i < jobsToCopy.length - 1) buf.writeln('');
+    }
+
+    buf.writeln('━━━━━━━━━━━━━━━━━━━━');
+    buf.writeln('✅ Ödenen: ${paidSum.toStringAsFixed(0)} TL');
+    buf.writeln('⏳ Alacak: ${unpaidSum.toStringAsFixed(0)} TL');
+    buf.writeln('📊 Toplam: ${(paidSum + unpaidSum).toStringAsFixed(0)} TL');
+
+    Clipboard.setData(ClipboardData(text: buf.toString()));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$title (${jobsToCopy.length} kayıt) WhatsApp için sıra sıra kopyalandı!'),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 3),
+      ),
+    );
   }
 
   void _exitSelectionMode() {
@@ -565,6 +639,14 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
                   onPressed: _selectAllVisible,
                 ),
                 IconButton(
+                  tooltip: 'Seçilenleri WhatsApp İçin Kopyala',
+                  icon: const Icon(Icons.copy_all, color: Colors.greenAccent),
+                  onPressed: () {
+                    final picked = _jobs.where((j) => _selectedIds.contains(j.id)).toList();
+                    _copyBulkForWhatsApp(picked, 'Seçili Kayıtlar');
+                  },
+                ),
+                IconButton(
                   tooltip: 'Klasöre Taşı',
                   icon: const Icon(Icons.drive_file_move, color: Colors.amberAccent),
                   onPressed: () => _openMoveToFolderDialog(Set<String>.from(_selectedIds)),
@@ -576,6 +658,16 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
                 ),
               ]
             : [
+                IconButton(
+                  tooltip: 'Bu Klasörün Tamamını WhatsApp İçin Kopyala',
+                  icon: const Icon(Icons.copy_all, color: Colors.greenAccent),
+                  onPressed: () {
+                    final title = _searchQuery.trim().isNotEmpty
+                        ? 'Arama: "${_searchQuery.trim()}"'
+                        : _selectedFolder;
+                    _copyBulkForWhatsApp(visible, title);
+                  },
+                ),
                 IconButton(
                   tooltip: 'Toplu Seçim / Taşıma / Silme',
                   icon: const Icon(Icons.checklist, color: Colors.cyanAccent),
@@ -600,6 +692,36 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
             ),
       body: Column(
         children: [
+          // Akıllı Arama Kutusu (İsim, not, adres, telefon veya son 4 hane)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+            child: TextField(
+              controller: _searchCtrl,
+              onChanged: (v) => setState(() => _searchQuery = v),
+              decoration: InputDecoration(
+                hintText: 'İsim, not veya tel son 4 hane ara (ör: 4567)...',
+                hintStyle: const TextStyle(fontSize: 13, color: Colors.white38),
+                prefixIcon: const Icon(Icons.search, color: Colors.cyanAccent, size: 20),
+                suffixIcon: _searchQuery.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear, size: 18),
+                        onPressed: () {
+                          _searchCtrl.clear();
+                          setState(() => _searchQuery = '');
+                        },
+                      )
+                    : null,
+                isDense: true,
+                filled: true,
+                fillColor: const Color(0xFF131C31),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+          ),
+
           // Klasör Şeridi (Tümü, Genel, ARALIK 2026 vb.)
           SizedBox(
             height: 48,
