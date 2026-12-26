@@ -183,6 +183,8 @@ class _ChannelSearchScreenState extends State<ChannelSearchScreen> {
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
             child: TextField(
               controller: _searchCtrl,
+              keyboardType: TextInputType.text,
+              textCapitalization: TextCapitalization.words,
               onChanged: (val) => setState(() => _query = val),
               decoration: InputDecoration(
                 hintText: appSettings.t('freq_search_hint'),

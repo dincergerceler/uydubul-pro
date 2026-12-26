@@ -119,6 +119,25 @@ class AppSettingsController extends ChangeNotifier {
 
   bool get isRtl => effectiveLanguageCode == 'ar';
 
+  /// Aktif dile göre otomatik bölgesel para birimi simgesi:
+  /// Türkçe -> ₺ | Avrupa dilleri -> € | Rusça -> ₽ | İngilizce & Arapça -> $
+  String get currencySymbol {
+    switch (effectiveLanguageCode) {
+      case 'tr':
+        return '₺';
+      case 'de':
+      case 'fr':
+      case 'it':
+      case 'es':
+      case 'pt':
+        return '€';
+      case 'ru':
+        return '₽';
+      default:
+        return r'$';
+    }
+  }
+
   String t(String key) => AppStrings.translate(effectiveLanguageCode, key);
 
   ThemeData buildDarkTheme() {

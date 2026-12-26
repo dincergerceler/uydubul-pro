@@ -56,15 +56,15 @@ class ServiceJob {
         isPaid: j['isPaid'] as bool? ?? true,
       );
 
-  String toWhatsAppSummary() {
-    return '📋 Servis Özeti\n'
-        'Müşteri: $customerName\n'
-        '${phone.isNotEmpty ? 'Telefon: $phone\n' : ''}'
-        '${address.isNotEmpty ? 'Adres: $address\n' : ''}'
-        'Tarih: $dateStr\n'
-        'Tutar: ${priceTl.toStringAsFixed(0)} TL (${isPaid ? 'Ödendi' : 'Ödeme Bekliyor'})\n'
-        'Durum: ${isCompleted ? 'Tamamlandı ✓' : 'Devam Ediyor'}\n'
-        '${note.isNotEmpty ? 'Not: $note' : ''}';
+  String toWhatsAppSummary(String currency) {
+    return '📋 ${appSettings.t('ledger_title')}\n'
+        '${appSettings.t('ledger_customer').replaceAll(' *', '')}: $customerName\n'
+        '${phone.isNotEmpty ? '${appSettings.t('ledger_phone')}: $phone\n' : ''}'
+        '${address.isNotEmpty ? '${appSettings.t('ledger_address')}: $address\n' : ''}'
+        '📅 $dateStr\n'
+        '💰 ${priceTl.toStringAsFixed(0)} $currency (${isPaid ? appSettings.t('ledger_paid') : appSettings.t('ledger_unpaid')})\n'
+        '${isCompleted ? '✅ ${appSettings.t('filter_done')}' : '⏳ ${appSettings.t('filter_pending')}'}\n'
+        '${note.isNotEmpty ? '📝 $note' : ''}';
   }
 }
 
@@ -87,6 +87,7 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
   List<ServiceJob> _jobs = [];
   List<String> _folders = ['Genel'];
   String _selectedFolder = 'Tümü';
+  String _statusFilter = 'all'; // 'all' | 'pending' | 'done' | 'unpaid'
 
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
@@ -153,9 +154,17 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
     final digitQ = _digitsOnly(rawQ);
 
     // Arama yapılıyorsa tüm klasörlerde ara ki taşınmış müşteri bile anında bulunsun!
-    final base = rawQ.isNotEmpty || _selectedFolder == 'Tümü'
+    Iterable<ServiceJob> base = rawQ.isNotEmpty || _selectedFolder == 'Tümü'
         ? _jobs
         : _jobs.where((j) => j.folder == _selectedFolder);
+
+    if (_statusFilter == 'done') {
+      base = base.where((j) => j.isCompleted);
+    } else if (_statusFilter == 'pending') {
+      base = base.where((j) => !j.isCompleted);
+    } else if (_statusFilter == 'unpaid') {
+      base = base.where((j) => !j.isPaid);
+    }
 
     if (rawQ.isEmpty) return base.toList();
 
@@ -183,11 +192,12 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
       return;
     }
 
+    final cur = appSettings.currencySymbol;
     final paidSum = jobsToCopy.where((j) => j.isPaid).fold<double>(0, (s, j) => s + j.priceTl);
     final unpaidSum = jobsToCopy.where((j) => !j.isPaid).fold<double>(0, (s, j) => s + j.priceTl);
 
     final buf = StringBuffer();
-    buf.writeln('📁 $title (${jobsToCopy.length} Kayıt)');
+    buf.writeln('📁 $title (${jobsToCopy.length})');
     buf.writeln('━━━━━━━━━━━━━━━━━━━━');
 
     for (int i = 0; i < jobsToCopy.length; i++) {
@@ -195,21 +205,21 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
       buf.writeln('${i + 1}) ${j.customerName}${j.phone.isNotEmpty ? '  |  ${j.phone}' : ''}');
       if (j.address.isNotEmpty) buf.writeln('   📍 ${j.address}');
       buf.writeln(
-        '   📅 ${j.dateStr}  •  💰 ${j.priceTl.toStringAsFixed(0)} TL (${j.isPaid ? 'Ödendi ✓' : 'Ödenmedi !'})  •  ${j.isCompleted ? 'Bitti ✓' : 'Devam'}',
+        '   📅 ${j.dateStr}  •  💰 ${j.priceTl.toStringAsFixed(0)} $cur (${j.isPaid ? '${appSettings.t('ledger_paid')} ✓' : '${appSettings.t('ledger_unpaid')} !'})  •  ${j.isCompleted ? '${appSettings.t('filter_done')} ✓' : appSettings.t('filter_pending')}',
       );
       if (j.note.isNotEmpty) buf.writeln('   📝 ${j.note}');
       if (i < jobsToCopy.length - 1) buf.writeln('');
     }
 
     buf.writeln('━━━━━━━━━━━━━━━━━━━━');
-    buf.writeln('✅ Ödenen: ${paidSum.toStringAsFixed(0)} TL');
-    buf.writeln('⏳ Alacak: ${unpaidSum.toStringAsFixed(0)} TL');
-    buf.writeln('📊 Toplam: ${(paidSum + unpaidSum).toStringAsFixed(0)} TL');
+    buf.writeln('✅ ${appSettings.t('ledger_paid')}: ${paidSum.toStringAsFixed(0)} $cur');
+    buf.writeln('⏳ ${appSettings.t('ledger_unpaid')}: ${unpaidSum.toStringAsFixed(0)} $cur');
+    buf.writeln('📊 ${appSettings.t('ledger_total')}: ${(paidSum + unpaidSum).toStringAsFixed(0)} $cur');
 
     Clipboard.setData(ClipboardData(text: buf.toString()));
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('$title (${jobsToCopy.length} kayıt) WhatsApp için sıra sıra kopyalandı!'),
+        content: Text(appSettings.t('ledger_copied')),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 3),
       ),
@@ -329,25 +339,26 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF0F172A),
-        title: const Text('Yeni Klasör Oluştur'),
+        title: Text(appSettings.t('ledger_new_folder')),
         content: TextField(
           controller: folderCtrl,
           autofocus: true,
-          textCapitalization: TextCapitalization.characters,
-          decoration: const InputDecoration(
-            labelText: 'Klasör Adı',
-            hintText: 'Örn: ARALIK 2026',
-            border: OutlineInputBorder(),
+          keyboardType: TextInputType.text,
+          textCapitalization: TextCapitalization.words,
+          decoration: InputDecoration(
+            labelText: appSettings.t('ledger_folder_name'),
+            hintText: appSettings.t('ledger_folder_hint'),
+            border: const OutlineInputBorder(),
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('İptal')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(appSettings.t('cancel'))),
           FilledButton(
             onPressed: () {
               final name = folderCtrl.text.trim();
               if (name.isNotEmpty) Navigator.pop(ctx, name);
             },
-            child: const Text('Oluştur'),
+            child: Text(appSettings.t('create')),
           ),
         ],
       ),
@@ -465,7 +476,7 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
         builder: (ctx, setDialogState) => AlertDialog(
           backgroundColor: const Color(0xFF0F172A),
           insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-          title: Text(isEdit ? 'Müşteri Kaydını Düzenle' : 'Yeni Müşteri / İş Kaydı'),
+          title: Text(isEdit ? appSettings.t('ledger_edit_job') : appSettings.t('ledger_add_job')),
           content: SizedBox(
             width: MediaQuery.of(context).size.width * 0.9,
             child: SingleChildScrollView(
@@ -474,27 +485,30 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
                 children: [
                   TextField(
                     controller: nameCtrl,
+                    keyboardType: TextInputType.text,
                     textCapitalization: TextCapitalization.words,
-                    decoration: const InputDecoration(
-                      labelText: 'Müşteri Adı *',
-                      prefixIcon: Icon(Icons.person_outline),
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: appSettings.t('ledger_customer'),
+                      prefixIcon: const Icon(Icons.person_outline),
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 10),
                   TextField(
                     controller: phoneCtrl,
                     keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(
-                      labelText: 'Telefon',
-                      hintText: '05XX XXX XX XX',
-                      prefixIcon: Icon(Icons.phone_outlined),
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: appSettings.t('ledger_phone'),
+                      hintText: '+90 5XX XXX XX XX',
+                      prefixIcon: const Icon(Icons.phone_outlined),
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 10),
                   TextField(
                     controller: addrCtrl,
+                    keyboardType: TextInputType.text,
+                    textCapitalization: TextCapitalization.words,
                     decoration: InputDecoration(
                       labelText: appSettings.t('ledger_address'),
                       prefixIcon: const Icon(Icons.location_on_outlined),
@@ -507,9 +521,9 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
                       Expanded(
                         child: TextField(
                           controller: priceCtrl,
-                          keyboardType: TextInputType.number,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
                           decoration: InputDecoration(
-                            labelText: appSettings.t('ledger_price'),
+                            labelText: '${appSettings.t('ledger_price')} (${appSettings.currencySymbol})',
                             hintText: '1000',
                             hintStyle: const TextStyle(color: Colors.white30),
                             prefixIcon: const Icon(Icons.payments_outlined),
@@ -538,6 +552,7 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
                   TextField(
                     controller: noteCtrl,
                     keyboardType: TextInputType.multiline,
+                    textCapitalization: TextCapitalization.words,
                     minLines: 4,
                     maxLines: 7,
                     decoration: InputDecoration(
@@ -707,6 +722,8 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
             child: TextField(
               controller: _searchCtrl,
+              keyboardType: TextInputType.text,
+              textCapitalization: TextCapitalization.words,
               onChanged: (v) => setState(() => _searchQuery = v),
               decoration: InputDecoration(
                 hintText: appSettings.t('ledger_search_hint'),
@@ -753,6 +770,21 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
             ),
           ),
 
+          // Tamamlanan / Devam Eden / Ödenmeyen Hızlı Filtre Şeridi
+          SizedBox(
+            height: 40,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              children: [
+                _statusFilterChip('all', appSettings.t('ledger_all'), Icons.list_alt, Colors.cyanAccent),
+                _statusFilterChip('pending', appSettings.t('filter_pending'), Icons.schedule, Colors.amberAccent),
+                _statusFilterChip('done', appSettings.t('filter_done'), Icons.check_circle, Colors.greenAccent),
+                _statusFilterChip('unpaid', appSettings.t('filter_unpaid'), Icons.priority_high, Colors.orangeAccent),
+              ],
+            ),
+          ),
+
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
             child: Container(
@@ -765,8 +797,8 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
               child: Row(
                 children: [
                   _SummaryCol(appSettings.t('ledger_total').toUpperCase(), '${visible.length}', Colors.cyanAccent),
-                  _SummaryCol(appSettings.t('ledger_paid').toUpperCase(), '${paidTotal.toStringAsFixed(0)}', Colors.greenAccent),
-                  _SummaryCol(appSettings.t('ledger_unpaid').toUpperCase(), '${unpaidTotal.toStringAsFixed(0)}', Colors.orangeAccent),
+                  _SummaryCol(appSettings.t('ledger_paid').toUpperCase(), '${paidTotal.toStringAsFixed(0)} ${appSettings.currencySymbol}', Colors.greenAccent),
+                  _SummaryCol(appSettings.t('ledger_unpaid').toUpperCase(), '${unpaidTotal.toStringAsFixed(0)} ${appSettings.currencySymbol}', Colors.orangeAccent),
                 ],
               ),
             ),
@@ -889,8 +921,8 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
                                             const SizedBox(width: 3),
                                             Text(
                                               job.isPaid
-                                                  ? '${job.priceTl.toStringAsFixed(0)} ₺'
-                                                  : '${job.priceTl.toStringAsFixed(0)} ₺ Ödenmedi',
+                                                  ? '${job.priceTl.toStringAsFixed(0)} ${appSettings.currencySymbol}'
+                                                  : '${job.priceTl.toStringAsFixed(0)} ${appSettings.currencySymbol} • ${appSettings.t('ledger_unpaid')}',
                                               style: TextStyle(
                                                 color: job.isPaid ? Colors.greenAccent : Colors.orangeAccent,
                                                 fontWeight: FontWeight.bold,
@@ -910,21 +942,21 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
                                           } else if (act == 'move') {
                                             _openMoveToFolderDialog({job.id});
                                           } else if (act == 'copy') {
-                                            Clipboard.setData(ClipboardData(text: job.toWhatsAppSummary()));
+                                            Clipboard.setData(ClipboardData(text: job.toWhatsAppSummary(appSettings.currencySymbol)));
                                             ScaffoldMessenger.of(context).showSnackBar(
-                                              const SnackBar(content: Text('Servis özeti kopyalandı!')),
+                                              SnackBar(content: Text(appSettings.t('ledger_copied'))),
                                             );
                                           } else if (act == 'delete') {
                                             _confirmAndDeleteSingle(job);
                                           }
                                         },
-                                        itemBuilder: (_) => const [
-                                          PopupMenuItem(value: 'edit', child: Text('Düzenle')),
-                                          PopupMenuItem(value: 'move', child: Text('Klasöre Taşı')),
-                                          PopupMenuItem(value: 'copy', child: Text('WhatsApp Özeti Kopyala')),
+                                        itemBuilder: (_) => [
+                                          PopupMenuItem(value: 'edit', child: Text(appSettings.t('edit'))),
+                                          PopupMenuItem(value: 'move', child: Text(appSettings.t('ledger_move'))),
+                                          PopupMenuItem(value: 'copy', child: Text('WhatsApp')),
                                           PopupMenuItem(
                                             value: 'delete',
-                                            child: Text('Kaydı Sil', style: TextStyle(color: Colors.redAccent)),
+                                            child: Text(appSettings.t('delete'), style: const TextStyle(color: Colors.redAccent)),
                                           ),
                                         ],
                                       ),
@@ -1018,6 +1050,30 @@ class _JobsLedgerScreenState extends State<JobsLedgerScreen> {
       });
       await _persist();
     }
+  }
+
+  Widget _statusFilterChip(String key, String label, IconData icon, Color color) {
+    final selected = _statusFilter == key;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: FilterChip(
+        visualDensity: VisualDensity.compact,
+        avatar: Icon(icon, size: 15, color: selected ? Colors.black : color),
+        label: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: selected ? Colors.black : Colors.white,
+          ),
+        ),
+        selected: selected,
+        selectedColor: color,
+        backgroundColor: const Color(0xFF131C31),
+        showCheckmark: false,
+        onSelected: (_) => setState(() => _statusFilter = key),
+      ),
+    );
   }
 
   Widget _folderChip(String name, int count) {
